@@ -1,0 +1,60 @@
+<button class="team-map-trigger" type="button" (click)="open()">
+  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="8" y="3" width="8" height="5" rx="1.5" />
+    <rect x="2.5" y="16" width="7" height="5" rx="1.5" />
+    <rect x="14.5" y="16" width="7" height="5" rx="1.5" />
+    <path d="M12 8v4m-6 0h12m-12 0v4m12-4v4" />
+  </svg>
+  <span class="team-map-copy">
+    <strong>Org chart</strong>
+    <small>Team roles and workflow</small>
+  </span>
+  <span class="team-map-arrow" aria-hidden="true">↗</span>
+</button>
+
+@if (isOpen) {
+  <div class="org-chart-backdrop" (click)="close()" (keydown.escape)="close()">
+    <section
+      class="org-chart-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="org-chart-title"
+      (click)="$event.stopPropagation()"
+    >
+      <header class="org-chart-header">
+        <div>
+          <p>TEAM STRUCTURE</p>
+          <h2 id="org-chart-title">One team. Four specialists.</h2>
+        </div>
+        <button class="org-chart-close" type="button" aria-label="Close org chart" (click)="close()">×</button>
+      </header>
+
+      <div class="org-chart">
+        <div class="org-chart-root">
+          <span>AI PRODUCT ENGINEERING</span>
+          <strong>VAJRA AI</strong>
+        </div>
+        <svg class="org-chart-lines" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M50 0v9M12.5 9h75M12.5 9v19m25-19v19m25-19v19m25-19v19" />
+        </svg>
+        <div class="org-chart-team">
+          @for (agent of agents; track agent.name) {
+            <article
+              class="org-chart-member"
+              [style.--agent-color]="agent.accent"
+              [style.--agent-rgb]="agent.accentRgb"
+            >
+              <span class="org-chart-avatar" [class]="agent.avatarClass">{{ agent.initials }}</span>
+              <strong>{{ agent.name }}</strong>
+              <span class="org-chart-role">{{ agent.role }}</span>
+            </article>
+          }
+        </div>
+      </div>
+
+      <p class="org-chart-summary">
+        Atlas navigates. Aura crafts interfaces. Bolt builds at speed. Trace verifies every step.
+      </p>
+    </section>
+  </div>
+}

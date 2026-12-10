@@ -1,0 +1,228 @@
+:host {
+  display: block;
+}
+
+.team-map-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  margin: 14px 0 0;
+  border: 1px solid var(--vajra-border);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, .018);
+  color: var(--vajra-text);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.team-map-trigger:hover {
+  border-color: rgba(245, 158, 11, .38);
+  background: rgba(245, 158, 11, .045);
+}
+
+.team-map-trigger svg {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  stroke: var(--vajra-brand);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.4;
+}
+
+.team-map-copy {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.team-map-copy strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.team-map-copy small {
+  color: var(--vajra-muted);
+  font-size: 10px;
+}
+
+.team-map-arrow {
+  margin-left: auto;
+  color: var(--vajra-muted);
+  font-size: 12px;
+}
+
+.org-chart-backdrop {
+  position: fixed;
+  z-index: 30;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgba(5, 9, 15, .78);
+  backdrop-filter: blur(7px);
+}
+
+.org-chart-dialog {
+  width: min(760px, 100%);
+  max-height: min(680px, 94dvh);
+  overflow: auto;
+  border: 1px solid var(--vajra-border);
+  border-radius: 12px;
+  background: var(--vajra-panel);
+  box-shadow: 0 20px 52px rgba(0, 0, 0, .4);
+}
+
+.org-chart-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--vajra-border);
+}
+
+.org-chart-header p {
+  margin: 0 0 5px;
+  color: var(--vajra-muted);
+  font-family: var(--vajra-font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .08em;
+}
+
+.org-chart-header h2 {
+  margin: 0;
+  color: var(--vajra-text);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.org-chart-close {
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--vajra-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--vajra-muted);
+  cursor: pointer;
+  font-size: 20px;
+}
+
+.org-chart {
+  padding: 24px 24px 0;
+}
+
+.org-chart-root {
+  width: min(260px, 100%);
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 14px;
+  margin: 0 auto;
+  border: 1px solid rgba(245, 158, 11, .4);
+  border-radius: 10px;
+  background: rgba(245, 158, 11, .07);
+}
+
+.org-chart-root > span {
+  color: var(--vajra-muted);
+  font-family: var(--vajra-font-mono);
+  font-size: 9px;
+  letter-spacing: .07em;
+}
+
+.org-chart-root strong {
+  color: var(--vajra-brand);
+  font-size: 18px;
+  letter-spacing: .05em;
+}
+
+.org-chart-lines {
+  display: block;
+  width: 100%;
+  height: 34px;
+  fill: none;
+  stroke: rgba(160, 185, 218, .32);
+  stroke-width: .5;
+  vector-effect: non-scaling-stroke;
+}
+
+.org-chart-team {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.org-chart-member {
+  min-width: 0;
+  min-height: 126px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 10px;
+  border: 1px solid rgba(var(--agent-rgb), .28);
+  border-radius: 10px;
+  background: rgba(var(--agent-rgb), .055);
+  text-align: center;
+}
+
+.org-chart-avatar {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(var(--agent-rgb), .42);
+  border-radius: 9px;
+  background: rgba(var(--agent-rgb), .12);
+  color: var(--agent-color);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.org-chart-member > strong {
+  color: var(--vajra-text);
+  font-size: 13px;
+}
+
+.org-chart-role {
+  color: var(--vajra-muted);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.org-chart-summary {
+  margin: 18px 24px 22px;
+  color: var(--vajra-muted);
+  text-align: center;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+@media (max-width: 760px) {
+  .team-map-trigger {
+    width: auto;
+    align-self: flex-start;
+    margin: 8px 0 0;
+  }
+}
+
+@media (max-width: 620px) {
+  .org-chart-lines {
+    display: none;
+  }
+
+  .org-chart-team {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 16px;
+  }
+
+  .org-chart-member {
+    min-height: 112px;
+  }
+}

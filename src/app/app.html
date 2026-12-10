@@ -1,0 +1,302 @@
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none">
+          <path class="brand-diamond" d="M12 2.5 21.5 12 12 21.5 2.5 12 12 2.5Z" />
+          <path class="brand-lightning" d="m13.5 5.8-5 6.4h3.2l-1.1 6 5-7h-3.1l1-5.4Z" />
+        </svg>
+      </div>
+      <div>
+        <div class="brand-name">VAJRA AI</div>
+        <div class="brand-caption">High-voltage AI product engineering</div>
+      </div>
+    </div>
+
+    <button
+      class="new-chat"
+      type="button"
+      (click)="startNewConversation()"
+      [disabled]="isSending || isRestoringConversation"
+    >
+      <span class="plus">＋</span>
+      <span>New conversation</span>
+      <span class="shortcut">⌘ K</span>
+    </button>
+
+    <div class="section-label">THE LINEUP</div>
+    <nav class="agent-list" aria-label="Choose an agent">
+      @for (agent of agents; track agent.id) {
+        <button
+          class="agent-option"
+          [class.active]="activeAgentId === agent.id"
+          [style.--agent-color]="agent.accent"
+          [style.--agent-rgb]="agent.accentRgb"
+          [disabled]="isSending || isRestoringConversation"
+          type="button"
+          (click)="selectAgent(agent.id)"
+        >
+          <span class="agent-avatar" [class]="agent.avatarClass">{{ agent.initials }}</span>
+          <span class="agent-details">
+            <span class="agent-name">{{ agent.name }}</span>
+            <span class="agent-role">{{ agent.shortRole }}</span>
+          </span>
+          @if (activeAgentId === agent.id) {
+            <span class="active-dot"></span>
+          }
+        </button>
+      }
+    </nav>
+
+    <app-org-chart [agents]="agents"></app-org-chart>
+
+    <div class="sidebar-note">
+      <div class="note-icon">✧</div>
+      <div>
+        <strong>One mission. Four perspectives.</strong>
+        <p>Atlas navigates. Aura crafts. Bolt builds. Trace verifies.</p>
+      </div>
+    </div>
+
+    <div class="sidebar-bottom">
+      <div class="connection-state">
+        <span class="connection-dot" [class]="apiStatus"></span>
+        <span>
+          @if (apiStatus === 'checking') { Connecting to your workspace… }
+          @else if (apiStatus === 'ready') { Gemini connected }
+          @else if (apiStatus === 'missing-key') { API key needed }
+          @else { Backend not running }
+        </span>
+      </div>
+      @if (activeAgentId === 'architect') {
+        <div class="workspace-connection" [class.connected]="workspaceStatus.connected">
+          <span class="connection-dot" [class.ready]="workspaceStatus.connected"></span>
+          @if (workspaceStatus.connected) {
+            <span>{{ workspaceStatus.name }} repository connected to Bolt</span>
+          } @else if (workspaceStatus.error) {
+            <span>{{ workspaceStatus.error }}</span>
+          } @else {
+            <span>No repository connected to Bolt</span>
+          }
+        </div>
+      }
+      <div class="local-label"><span>◉</span> History saved on this device</div>
+    </div>
+  </aside>
+
+  <main class="main-panel">
+    <header class="topbar">
+      <div class="breadcrumb"><span>VAJRA AI</span><span class="crumb-divider">/</span><strong>Command deck</strong></div>
+      <div class="topbar-right">
+        <app-conversation-history (selected)="openSavedConversation($event)"></app-conversation-history>
+        <app-project-documents></app-project-documents>
+        <span class="local-pill"><span></span> LOCAL SESSION</span>
+        <div class="human-seat" aria-label="Reddy, Founder">
+          <div class="user-avatar" aria-hidden="true">R</div>
+          <div class="human-seat-details">
+            <strong>Reddy</strong>
+            <span class="founder-badge"><span aria-hidden="true">♢</span> Founder</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <section class="conversation">
+      <div class="conversation-heading">
+        @if (messages.length === 0 && !isRestoringConversation) {
+          <div class="eyebrow"><span class="eyebrow-line"></span> FORGED FOR WHAT'S NEXT</div>
+          <h1>Ready to strike, Reddy?<br><span>Drop an idea and let Atlas, Aura, Bolt, and Trace bring it to life.</span></h1>
+          <p class="intro">Atlas navigates. Aura crafts interfaces. Bolt builds at speed. Trace verifies every step — high-voltage AI product engineering.</p>
+        }
+
+        <div
+          class="active-agent-card"
+          [style.--agent-color]="activeAgent.accent"
+          [style.--agent-rgb]="activeAgent.accentRgb"
+          [class.generating]="isSending"
+        >
+          <span class="agent-avatar large" [class]="activeAgent.avatarClass">{{ activeAgent.initials }}</span>
+          <div class="active-agent-info">
+            <div class="active-agent-name">{{ activeAgent.name }} <span class="online-indicator"></span></div>
+            <div class="active-agent-role">{{ activeAgent.role }}</div>
+          </div>
+          <button class="switch-agent" type="button" (click)="focusTeam()">View lineup <span>↗</span></button>
+        </div>
+      </div>
+
+      <div
+        #chatArea
+        class="chat-area"
+        [style.--agent-color]="activeAgent.accent"
+        [style.--agent-rgb]="activeAgent.accentRgb"
+        aria-live="polite"
+      >
+        @if (isRestoringConversation) {
+          <p class="conversation-loading" role="status">Restoring your conversation…</p>
+        } @else if (messages.length === 0) {
+          <div class="welcome-message">
+            <span class="agent-avatar small" [class]="activeAgent.avatarClass">{{ activeAgent.initials }}</span>
+            <div class="message-body">
+              <div class="message-meta"><strong>{{ activeAgent.name }}</strong><span>just now</span></div>
+              <div class="message-text">{{ activeAgent.welcome }}</div>
+            </div>
+          </div>
+          <div class="suggestion-label">QUICK START</div>
+          <div class="suggestion-list">
+            @for (suggestion of activeAgent.suggestions; track $index) {
+              <button type="button" class="suggestion" (click)="useSuggestion(suggestion)" [disabled]="isSending">
+                <span>{{ suggestion }}</span><span class="suggestion-arrow">↗</span>
+              </button>
+            }
+          </div>
+        } @else {
+          @for (message of messages; track message.id) {
+            <article class="message" [class.user-message]="message.role === 'user'">
+              @if (message.role === 'assistant') {
+                <span class="agent-avatar small" [class]="activeAgent.avatarClass">{{ activeAgent.initials }}</span>
+              } @else {
+                <span class="user-avatar message-avatar" aria-label="Reddy">R</span>
+              }
+              <div class="message-body">
+                <div class="message-meta">
+                  <strong>{{ message.role === 'user' ? 'Reddy' : activeAgent.name }}</strong>
+                  <span>{{ message.createdAt }}</span>
+                </div>
+                <div class="message-text">{{ message.content }}</div>
+                @if (message.documentDraft) {
+                  <section class="document-draft" aria-label="Project document draft">
+                    <div class="document-draft-heading">
+                      <div>
+                        <span class="document-draft-label">ATLAS DRAFT · REVIEW REQUIRED</span>
+                        <h3>{{ message.documentDraft.title }}</h3>
+                      </div>
+                      @if (message.documentDraft.status === 'pending') {
+                        <span class="draft-status pending">Pending approval</span>
+                      } @else if (message.documentDraft.status === 'saved') {
+                        <span class="draft-status saved">Saved to library</span>
+                      } @else {
+                        <span class="draft-status dismissed">Dismissed</span>
+                      }
+                    </div>
+                    <pre class="document-draft-content">{{ message.documentDraft.content }}</pre>
+                    @if (message.documentDraft.status === 'pending') {
+                      <div class="document-draft-actions">
+                        <button
+                          class="draft-dismiss"
+                          type="button"
+                          (click)="dismissDocumentDraft(message)"
+                          [disabled]="isSending || draftActionId !== null"
+                        >
+                          @if (draftActionId === message.documentDraft.id && draftAction === 'dismiss') {
+                            Dismissing…
+                          } @else {
+                            Dismiss
+                          }
+                        </button>
+                        <button
+                          class="draft-approve"
+                          type="button"
+                          (click)="approveDocumentDraft(message)"
+                          [disabled]="isSending || draftActionId !== null"
+                        >
+                          @if (draftActionId === message.documentDraft.id && draftAction === 'approve') {
+                            Saving…
+                          } @else {
+                            Approve & save
+                          }
+                        </button>
+                      </div>
+                      @if (draftErrorMessage) {
+                        <p class="draft-error" role="alert">{{ draftErrorMessage }}</p>
+                      }
+                    }
+                  </section>
+                }
+              </div>
+            </article>
+          }
+          @if (isSending && !hasStreamingMessage) {
+            <div class="thinking-row">
+              <span class="agent-avatar small" [class]="activeAgent.avatarClass">{{ activeAgent.initials }}</span>
+              <div class="thinking-indicator"><i></i><i></i><i></i></div>
+              <span>{{ activeAgent.name }} is thinking</span>
+            </div>
+          }
+        }
+      </div>
+
+      @if (errorMessage) {
+        <div class="error-banner" role="alert">
+          <span>!</span>
+          <div><strong>Couldn’t send that message</strong><p>{{ errorMessage }}</p></div>
+          <button type="button" (click)="errorMessage = ''" aria-label="Dismiss error">×</button>
+        </div>
+      }
+      @if (stopNotice) {
+        <p class="stop-notice" role="status">{{ stopNotice }}</p>
+      }
+
+      <form
+        class="composer"
+        [style.--agent-color]="activeAgent.accent"
+        [style.--agent-rgb]="activeAgent.accentRgb"
+        (ngSubmit)="sendMessage()"
+      >
+        <label class="sr-only" for="message-input">Message {{ activeAgent.name }}</label>
+        <textarea
+          id="message-input"
+          name="message"
+          [(ngModel)]="draft"
+          (keydown)="handleKeydown($event)"
+          [placeholder]="'Message ' + activeAgent.name + '…'"
+          [disabled]="isSending"
+          rows="1"
+        ></textarea>
+        <div class="composer-footer">
+          @if (isStopping) {
+            <span class="composer-hint" role="status">Stopping generation…</span>
+          } @else {
+            <span class="composer-hint">Reddy <span class="composer-founder">Founder</span><span>·</span> Enter to send</span>
+          }
+          <div class="composer-actions">
+            <button
+              class="send-button mic-button"
+              type="button"
+              disabled
+              aria-label="Voice input coming soon"
+              title="Voice input coming soon"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="9" y="3" width="6" height="12" rx="3"></rect>
+                <path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"></path>
+              </svg>
+            </button>
+            @if (isSending) {
+              <button
+                class="send-button stop-button"
+                type="button"
+                (click)="stopGeneration()"
+                [disabled]="isStopping"
+                [attr.aria-label]="isStopping ? 'Stopping generation' : 'Stop generation'"
+                [title]="isStopping ? 'Stopping generation' : 'Stop generation'"
+              >
+                <span class="stop-square"></span>
+              </button>
+            } @else {
+              <button
+                class="send-button"
+                type="submit"
+                [disabled]="!draft.trim() || isSending"
+                aria-label="Send message as Reddy"
+              >
+                <span>↑</span>
+              </button>
+            }
+          </div>
+        </div>
+      </form>
+      <p class="disclaimer">Messages are sent to Google Gemini. Don’t share secrets. Always verify important decisions.</p>
+    </section>
+  </main>
+
+</div>

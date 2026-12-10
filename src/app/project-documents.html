@@ -1,0 +1,113 @@
+<button
+  class="documents-trigger"
+  type="button"
+  (click)="open()"
+  aria-label="Open project documents"
+>
+  <span aria-hidden="true">▤</span><span class="documents-label">Project documents</span>
+</button>
+
+@if (isOpen) {
+  <div class="documents-backdrop" (click)="close()" (keydown.escape)="close()">
+    <section
+      class="documents-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="documents-title"
+      (click)="$event.stopPropagation()"
+    >
+      <header class="documents-header">
+        <div>
+          <p>SHARED VAJRA AI CONTEXT</p>
+          <h2 id="documents-title">Project documents</h2>
+        </div>
+        <button class="close-button" type="button" aria-label="Close project documents" (click)="close()">×</button>
+      </header>
+
+      <div class="documents-toolbar">
+        <button type="button" (click)="startNewDocument()" [disabled]="isSaving">＋ New document</button>
+        <button type="button" (click)="chooseFolder()" [disabled]="isSaving">Import folder</button>
+        <input
+          #folderInput
+          class="visually-hidden"
+          type="file"
+          webkitdirectory
+          multiple
+          accept=".md,.markdown,.txt"
+          (change)="importFolderDocuments($event)"
+          aria-label="Select a folder of project documents"
+        />
+        <span>Markdown and plain-text only · Re-import a folder to sync edits</span>
+      </div>
+
+      <div class="documents-content">
+        <nav class="document-list" aria-label="Project documents">
+          @if (isLoading) {
+            <p class="empty-state">Loading documents…</p>
+          } @else if (documents.length === 0) {
+            <p class="empty-state">No project documents yet.</p>
+          } @else {
+            @for (document of documents; track document.id) {
+              <button
+                type="button"
+                class="document-item"
+                [class.selected]="selectedDocumentId === document.id"
+                (click)="selectDocument(document)"
+              >
+                <strong>{{ document.title }}</strong>
+                <span>{{ document.source === 'folder' ? 'IMPORTED FILE' : 'LOCAL DOCUMENT' }}</span>
+              </button>
+            }
+          }
+        </nav>
+
+        <form class="document-editor" (ngSubmit)="saveDocument()">
+          @if (selectedSource === 'folder') {
+            <p class="source-note">Imported from {{ selectedSourcePath }}. Re-import the folder to update this file.</p>
+          }
+          <label for="document-title">Document title</label>
+          <input
+            id="document-title"
+            name="documentTitle"
+            [(ngModel)]="documentTitle"
+            [readonly]="selectedSource === 'folder'"
+            maxlength="160"
+            placeholder="e.g. Product requirements"
+          />
+          <label for="document-content">Project context</label>
+          <textarea
+            id="document-content"
+            name="documentContent"
+            [(ngModel)]="documentContent"
+            [readonly]="selectedSource === 'folder'"
+            placeholder="Capture decisions, requirements, design direction, and progress here…"
+          ></textarea>
+
+          @if (errorMessage) {
+            <p class="message error" role="alert">{{ errorMessage }}</p>
+          }
+          @if (statusMessage) {
+            <p class="message status" role="status">{{ statusMessage }}</p>
+          }
+
+          <div class="editor-actions">
+            @if (selectedSource === 'library') {
+              <button type="submit" class="primary-button" [disabled]="isSaving">
+                {{ isSaving ? 'Saving…' : 'Save document' }}
+              </button>
+            }
+            @if (selectedDocumentId) {
+              <button type="button" class="remove-button" [disabled]="isSaving" (click)="deleteSelectedDocument()">
+                Remove
+              </button>
+            }
+          </div>
+        </form>
+      </div>
+
+      <footer class="documents-footer">
+        Documents stay in Vajra AI’s local database. Their contents are sent to Google Gemini when you message an agent.
+      </footer>
+    </section>
+  </div>
+}
