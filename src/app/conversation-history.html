@@ -1,0 +1,50 @@
+<button
+  class="history-trigger"
+  type="button"
+  (click)="open()"
+  aria-label="Open conversation history"
+>
+  <span aria-hidden="true">◷</span><span class="history-label">History</span>
+</button>
+
+@if (isOpen) {
+  <div class="history-backdrop" (click)="close()" (keydown.escape)="close()">
+    <section
+      class="history-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="history-title"
+      (click)="$event.stopPropagation()"
+    >
+      <header class="history-header">
+        <div>
+          <p>YOUR SAVED CHATS</p>
+          <h2 id="history-title">Conversation history</h2>
+        </div>
+        <button class="close-button" type="button" aria-label="Close conversation history" (click)="close()">×</button>
+      </header>
+
+      <div class="history-list">
+        @if (isLoading) {
+          <p class="history-state">Loading your saved conversations…</p>
+        } @else if (errorMessage) {
+          <p class="history-state error" role="alert">{{ errorMessage }}</p>
+        } @else if (conversations.length === 0) {
+          <p class="history-state">No saved conversations yet. Chats appear here after you send a message.</p>
+        } @else {
+          @for (conversation of conversations; track conversation.id) {
+            <button type="button" class="history-item" (click)="select(conversation)">
+              <span class="history-item-heading">
+                <strong>{{ agentName(conversation.agent_id) }}</strong>
+                <time>{{ formatTime(conversation.updated_at) }}</time>
+              </span>
+              <span class="history-preview">{{ conversation.preview }}</span>
+            </button>
+          }
+        }
+      </div>
+
+      <footer>Starting a new chat does not delete these saved conversations.</footer>
+    </section>
+  </div>
+}
