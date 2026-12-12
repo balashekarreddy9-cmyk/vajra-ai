@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { Component, ElementRef, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { apiFetch } from './api';
 
 type DocumentSource = 'library' | 'folder';
 
@@ -76,7 +77,7 @@ export class ProjectDocumentsComponent {
       const url = this.selectedDocumentId
         ? `/api/project-documents/${encodeURIComponent(this.selectedDocumentId)}`
         : '/api/project-documents';
-      const response = await fetch(url, {
+      const response = await apiFetch(url, {
         method: this.selectedDocumentId ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title, content: this.documentContent }),
@@ -126,7 +127,7 @@ export class ProjectDocumentsComponent {
           content: await file.text(),
         })),
       );
-      const response = await fetch('/api/project-documents/import', {
+      const response = await apiFetch('/api/project-documents/import', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ documents }),
@@ -155,7 +156,7 @@ export class ProjectDocumentsComponent {
     this.errorMessage = '';
     this.statusMessage = '';
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `/api/project-documents/${encodeURIComponent(this.selectedDocumentId)}`,
         { method: 'DELETE' },
       );
@@ -187,7 +188,7 @@ export class ProjectDocumentsComponent {
   private async loadDocuments(): Promise<void> {
     this.isLoading = true;
     try {
-      const response = await fetch('/api/project-documents');
+      const response = await apiFetch('/api/project-documents');
       if (!response.ok) {
         throw new Error(await this.readError(response));
       }
