@@ -262,9 +262,23 @@
             <button
               class="send-button mic-button"
               type="button"
-              disabled
-              aria-label="Voice input coming soon"
-              title="Voice input coming soon"
+              [disabled]="isSending || !voiceInputSupported"
+              [attr.aria-label]="
+                !voiceInputSupported
+                  ? 'Voice input is not supported in this browser'
+                  : isListening
+                    ? 'Stop voice input'
+                    : 'Start voice input'
+              "
+              [attr.aria-pressed]="isListening"
+              [title]="
+                !voiceInputSupported
+                  ? 'Voice input is not supported in this browser'
+                  : isListening
+                    ? 'Stop voice input'
+                    : 'Start voice input'
+              "
+              (click)="toggleVoiceInput()"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <rect x="9" y="3" width="6" height="12" rx="3"></rect>
@@ -295,7 +309,16 @@
           </div>
         </div>
       </form>
-      <p class="disclaimer">Messages are sent to Google Gemini. Don’t share secrets. Always verify important decisions.</p>
+      @if (isListening || voiceInputMessage) {
+        <p class="composer-hint" role="status" aria-live="polite">
+          @if (isListening) { Listening… click the microphone to stop. }
+          @else { {{ voiceInputMessage }} }
+        </p>
+      }
+      <p class="disclaimer">
+        Voice recognition is handled by your browser and may use its speech service. Only the transcript is added here;
+        it is sent to Google Gemini when you send the message. Don’t share secrets.
+      </p>
     </section>
   </main>
 

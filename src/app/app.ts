@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, ElementRef, NgZone, OnInit, ViewChild } from '@angular/core';
+import { Component, ElementRef, NgZone, OnDestroy, OnInit, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
   apiFetch,
@@ -60,6 +60,27 @@ interface WorkspaceStatus {
   error: string | null;
 }
 
+interface SpeechRecognitionResultLike extends ArrayLike<{ transcript: string }> {
+  isFinal: boolean;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  onresult: ((event: { results: ArrayLike<SpeechRecognitionResultLike> }) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+  abort(): void;
+}
+
+interface SpeechRecognitionWindow extends Window {
+  SpeechRecognition?: new () => SpeechRecognitionLike;
+  webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+}
+
 @Component({
   selector: 'app-root',
   imports: [
@@ -72,7 +93,7 @@ interface WorkspaceStatus {
   templateUrl: './app.html',
   styleUrl: './app.css',
 })
-export class App implements OnInit {
+export class App implements OnInit, OnDestroy {
   protected readonly title = 'Vajra AI';
 
   @ViewChild('chatArea') private chatArea?: ElementRef<HTMLDivElement>;
@@ -155,10 +176,13 @@ export class App implements OnInit {
   stopNotice = '';
   apiStatus: ApiStatus = 'checking';
   workspaceStatus: WorkspaceStatus = { connected: false, name: null, error: null };
+  isListening = false;
+  voiceInputMessage = '';
   hasStreamingMessage = false;
   draftActionId: string | null = null;
   draftAction: 'approve' | 'dismiss' | null = null;
   draftErrorMessage = '';
+  private voiceRecognition: SpeechRecognitionLike | null = null;
   private activeChatController: AbortController | null = null;
   private activeRequestId: string | null = null;
   private readonly storagePrefix = 'vajra-ai:conversation:';
@@ -167,6 +191,14 @@ export class App implements OnInit {
 
   get activeAgent(): Agent {
     return this.agents.find((agent) => agent.id === this.activeAgentId) ?? this.agents[0];
+  }
+
+  get voiceInputSupported(): boolean {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    const speechWindow = window as SpeechRecognitionWindow;
+    return Boolean(speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition);
   }
 
   async ngOnInit(): Promise<void> {
@@ -179,6 +211,10 @@ export class App implements OnInit {
     } else {
       this.isRestoringConversation = false;
     }
+  }
+
+  ngOnDestroy(): void {
+    this.stopVoiceInput();
   }
 
   async checkBackend(): Promise<boolean> {
@@ -226,6 +262,7 @@ export class App implements OnInit {
     if (this.isSending || this.isRestoringConversation || agentId === this.activeAgentId) {
       return;
     }
+    this.stopVoiceInput();
     this.activeAgentId = agentId;
     this.messages = [];
     this.errorMessage = '';
@@ -242,6 +279,7 @@ export class App implements OnInit {
       return;
     }
 
+    this.stopVoiceInput();
     this.activeAgentId = agent.id;
     window.localStorage.setItem(this.storagePrefix + agent.id, selection.id);
     this.messages = [];
@@ -254,6 +292,7 @@ export class App implements OnInit {
     if (this.isSending || this.isRestoringConversation) {
       return;
     }
+    this.stopVoiceInput();
     window.localStorage.removeItem(this.storagePrefix + this.activeAgentId);
     this.messages = [];
     this.errorMessage = '';
@@ -280,7 +319,76 @@ export class App implements OnInit {
     }
   }
 
+  toggleVoiceInput(): void {
+    if (this.isListening) {
+      this.voiceRecognition?.stop();
+      return;
+    }
+
+    const speechWindow = window as SpeechRecognitionWindow;
+    const Recognition =
+      speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
+    if (!Recognition || this.isSending) {
+      return;
+    }
+
+    this.voiceInputMessage = '';
+    try {
+      const recognition = new Recognition();
+      recognition.lang = navigator.language || 'en-US';
+      recognition.interimResults = false;
+      recognition.continuous = false;
+      recognition.onresult = (event) => {
+        const transcript = Array.from(event.results)
+          .filter((result) => result.isFinal)
+          .map((result) => result[0]?.transcript.trim() ?? '')
+          .filter(Boolean)
+          .join(' ');
+        if (transcript && !this.isSending && this.voiceRecognition === recognition) {
+          this.zone.run(() => {
+            this.draft = this.draft
+              ? `${this.draft}${this.draft.endsWith(' ') ? '' : ' '}${transcript}`
+              : transcript;
+          });
+        }
+      };
+      recognition.onerror = (event) => {
+        this.zone.run(() => {
+          if (this.voiceRecognition === recognition) {
+            this.voiceInputMessage = this.voiceRecognitionError(event.error);
+          }
+        });
+      };
+      recognition.onend = () => {
+        this.zone.run(() => {
+          if (this.voiceRecognition === recognition) {
+            this.isListening = false;
+            this.voiceRecognition = null;
+          }
+        });
+      };
+      this.voiceRecognition = recognition;
+      this.isListening = true;
+      recognition.start();
+    } catch {
+      this.isListening = false;
+      this.voiceRecognition = null;
+      this.voiceInputMessage =
+        'Could not start voice input. Check your browser microphone permission and try again.';
+    }
+  }
+
+  private stopVoiceInput(): void {
+    const recognition = this.voiceRecognition;
+    this.voiceRecognition = null;
+    this.isListening = false;
+    recognition?.abort();
+  }
+
   async sendMessage(): Promise<void> {
+    if (this.isListening) {
+      this.stopVoiceInput();
+    }
     const content = this.draft.trim();
     if (!content || this.isSending) {
       return;
@@ -618,6 +726,24 @@ export class App implements OnInit {
       return payload.detail ?? `Request failed (${response.status}).`;
     } catch {
       return `Request failed (${response.status}).`;
+    }
+  }
+
+  private voiceRecognitionError(error: string): string {
+    switch (error) {
+      case 'not-allowed':
+      case 'service-not-allowed':
+        return 'Microphone access was denied. Allow it in your browser settings and try again.';
+      case 'no-speech':
+        return 'No speech was detected. Try speaking again.';
+      case 'audio-capture':
+        return 'No microphone was found. Connect a microphone and try again.';
+      case 'network':
+        return 'The browser speech service is unavailable. Check your connection and try again.';
+      case 'aborted':
+        return '';
+      default:
+        return 'Voice input failed. Please try again.';
     }
   }
 
