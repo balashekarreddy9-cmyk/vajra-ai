@@ -1,1 +1,1 @@
-export const API_BASE_URL = '__VAJRA_API_BASE_URL__';
+export const API_BASE_URL: string = '__VAJRA_API_BASE_URL__';
