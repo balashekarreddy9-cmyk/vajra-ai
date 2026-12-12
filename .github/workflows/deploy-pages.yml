@@ -51,7 +51,7 @@ jobs:
             if (url.protocol !== "https:" || url.pathname !== "/" || url.search || url.hash || url.username || url.password) {
               throw new Error("VAJRA_API_BASE_URL must be an HTTPS origin without a path or credentials.");
             }
-            writeFileSync("src/app/api-config.ts", `export const API_BASE_URL = ${JSON.stringify(url.origin)};\n`);
+            writeFileSync("src/app/api-config.ts", `export const API_BASE_URL: string = ${JSON.stringify(url.origin)};\n`);
           '
 
       - name: Build Angular app
