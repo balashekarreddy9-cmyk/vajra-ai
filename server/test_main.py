@@ -1,3 +1,4 @@
+import hashlib
 import os
 import sqlite3
 import tempfile
@@ -27,6 +28,8 @@ class FakeGeminiClient:
 
 class AgentApiTests(unittest.TestCase):
     def setUp(self):
+        self.app_env_patcher = patch.dict(os.environ, {"APP_ENV": "development"})
+        self.app_env_patcher.start()
         self.temp_dir = tempfile.TemporaryDirectory()
         self.database_patcher = patch.object(
             main, "DATABASE_PATH", Path(self.temp_dir.name) / "test.sqlite3"
@@ -39,12 +42,177 @@ class AgentApiTests(unittest.TestCase):
         self.client.close()
         self.database_patcher.stop()
         self.temp_dir.cleanup()
+        self.app_env_patcher.stop()
 
     def test_health_reports_missing_key(self):
         with patch.dict(os.environ, {"GEMINI_API_KEY": ""}):
             response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.json()["configured"])
+
+    def test_production_api_requires_an_allowed_github_session(self):
+        production_config = {
+            "APP_ENV": "production",
+            "GITHUB_CLIENT_ID": "client-id",
+            "GITHUB_CLIENT_SECRET": "client-secret",
+            "GITHUB_ALLOWED_USER_ID": "12345",
+            "VAJRA_SESSION_SECRET": "s" * 48,
+            "VAJRA_FRONTEND_ORIGIN": "https://balashekarreddy9-cmyk.github.io",
+            "VAJRA_FRONTEND_URL": "https://balashekarreddy9-cmyk.github.io/vajra-ai",
+            "GITHUB_CALLBACK_URL": "https://api.example.test/auth/callback",
+        }
+        with patch.dict(os.environ, production_config):
+            unauthorized = self.client.get("/api/conversations")
+            health = self.client.get("/api/health")
+            token = main.issue_session_token(
+                production_config["GITHUB_ALLOWED_USER_ID"],
+                production_config["VAJRA_SESSION_SECRET"],
+            )
+            authorized = self.client.get(
+                "/api/conversations",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+
+        self.assertEqual(unauthorized.status_code, 401)
+        self.assertEqual(health.status_code, 200)
+        self.assertTrue(health.json()["auth_required"])
+        self.assertFalse(health.json()["workspace"]["connected"])
+        self.assertEqual(authorized.status_code, 200)
+
+    def test_production_api_rejects_a_modified_or_wrong_account_token(self):
+        config = {
+            "allowed_user_id": "12345",
+            "session_secret": "s" * 48,
+        }
+        token = main.issue_session_token("12345", config["session_secret"])
+        with self.assertRaises(main.HTTPException):
+            main.verify_session_token(token + "x", config)
+        wrong_user_token = main.issue_session_token("54321", config["session_secret"])
+        with self.assertRaises(main.HTTPException):
+            main.verify_session_token(wrong_user_token, config)
+
+    def test_oauth_callback_issues_a_session_only_for_the_allowlisted_user(self):
+        oauth_environment = {
+            "APP_ENV": "production",
+            "GITHUB_CLIENT_ID": "client-id",
+            "GITHUB_CLIENT_SECRET": "client-secret",
+            "GITHUB_ALLOWED_USER_ID": "12345",
+            "VAJRA_SESSION_SECRET": "s" * 48,
+            "VAJRA_FRONTEND_ORIGIN": "https://balashekarreddy9-cmyk.github.io",
+            "VAJRA_FRONTEND_URL": "https://balashekarreddy9-cmyk.github.io/vajra-ai",
+            "GITHUB_CALLBACK_URL": "https://api.example.test/auth/callback",
+        }
+        state = "one-time-state"
+        with main.database_connection() as connection:
+            connection.execute(
+                "INSERT INTO oauth_states (state_hash, created_at) VALUES (?, ?)",
+                (hashlib.sha256(state.encode("ascii")).hexdigest(), main.utc_now()),
+            )
+        with (
+            patch.dict(os.environ, oauth_environment),
+            patch.object(
+                main,
+                "github_oauth_json",
+                side_effect=[{"access_token": "github-secret"}, {"id": 12345}],
+            ) as github_request,
+        ):
+            response = main.github_callback(
+                code="oauth-code",
+                state=state,
+                oauth_state_cookie=state,
+            )
+
+        self.assertIn(
+            "https://balashekarreddy9-cmyk.github.io/vajra-ai/#access_token=",
+            response.headers["location"],
+        )
+        self.assertNotIn("github-secret", response.headers["location"])
+        self.assertEqual(github_request.call_count, 2)
+        with patch.dict(os.environ, oauth_environment):
+            with self.assertRaises(main.HTTPException) as error:
+                main.github_callback(
+                    code="oauth-code",
+                    state=state,
+                    oauth_state_cookie=state,
+                )
+        self.assertEqual(error.exception.status_code, 400)
+
+    def test_oauth_login_uses_one_time_state_in_a_secure_http_only_cookie(self):
+        oauth_environment = {
+            "APP_ENV": "production",
+            "GITHUB_CLIENT_ID": "client-id",
+            "GITHUB_CLIENT_SECRET": "client-secret",
+            "GITHUB_ALLOWED_USER_ID": "12345",
+            "VAJRA_SESSION_SECRET": "s" * 48,
+            "VAJRA_FRONTEND_ORIGIN": "https://balashekarreddy9-cmyk.github.io",
+            "VAJRA_FRONTEND_URL": "https://balashekarreddy9-cmyk.github.io/vajra-ai",
+            "GITHUB_CALLBACK_URL": "https://api.example.test/auth/callback",
+        }
+        with patch.dict(os.environ, oauth_environment):
+            response = self.client.get("/auth/login", follow_redirects=False)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("https://github.com/login/oauth/authorize", response.headers["location"])
+        cookie = response.headers["set-cookie"]
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("Secure", cookie)
+        self.assertIn("SameSite=lax", cookie)
+
+    def test_oauth_callback_denies_other_github_accounts(self):
+        oauth_environment = {
+            "APP_ENV": "production",
+            "GITHUB_CLIENT_ID": "client-id",
+            "GITHUB_CLIENT_SECRET": "client-secret",
+            "GITHUB_ALLOWED_USER_ID": "12345",
+            "VAJRA_SESSION_SECRET": "s" * 48,
+            "VAJRA_FRONTEND_ORIGIN": "https://balashekarreddy9-cmyk.github.io",
+            "VAJRA_FRONTEND_URL": "https://balashekarreddy9-cmyk.github.io/vajra-ai",
+            "GITHUB_CALLBACK_URL": "https://api.example.test/auth/callback",
+        }
+        state = "different-user-state"
+        with main.database_connection() as connection:
+            connection.execute(
+                "INSERT INTO oauth_states (state_hash, created_at) VALUES (?, ?)",
+                (hashlib.sha256(state.encode("ascii")).hexdigest(), main.utc_now()),
+            )
+        with (
+            patch.dict(os.environ, oauth_environment),
+            patch.object(
+                main,
+                "github_oauth_json",
+                side_effect=[{"access_token": "github-secret"}, {"id": 54321}],
+            ),
+        ):
+            with self.assertRaises(main.HTTPException) as error:
+                main.github_callback(
+                    code="oauth-code",
+                    state=state,
+                    oauth_state_cookie=state,
+                )
+        self.assertEqual(error.exception.status_code, 403)
+
+    def test_conversation_creation_prunes_history_beyond_retention_limit(self):
+        conversation_ids = [
+            self.create_conversation("bridge")
+            for _ in range(main.CONVERSATION_RETENTION_LIMIT + 1)
+        ]
+        with main.database_connection() as connection:
+            count = connection.execute("SELECT COUNT(*) FROM conversations").fetchone()[0]
+            oldest = connection.execute(
+                "SELECT 1 FROM conversations WHERE id = ?", (conversation_ids[0],)
+            ).fetchone()
+
+        self.assertEqual(count, main.CONVERSATION_RETENTION_LIMIT)
+        self.assertIsNone(oldest)
+
+    def test_chat_rate_limit_rejects_excess_requests_for_the_account(self):
+        for _ in range(main.CHAT_REQUESTS_PER_MINUTE):
+            main.enforce_chat_rate_limit("12345")
+
+        with self.assertRaises(main.HTTPException) as error:
+            main.enforce_chat_rate_limit("12345")
+
+        self.assertEqual(error.exception.status_code, 429)
 
     def test_chat_returns_clear_error_without_key(self):
         conversation_id = self.create_conversation("bridge")
@@ -257,7 +425,15 @@ class AgentApiTests(unittest.TestCase):
         repository.mkdir()
         (repository / ".git").mkdir()
         (repository / "src").mkdir()
+        (repository / ".github" / "workflows").mkdir(parents=True)
         (repository / "src" / "app.ts").write_text("export const app = true;\n", encoding="utf-8")
+        (repository / "src" / "config.py").write_text(
+            'SECRET_ACCESS_KEY = "actual-secret-value-that-must-not-leak"\n',
+            encoding="utf-8",
+        )
+        (repository / ".github" / "workflows" / "test.yml").write_text(
+            "on: push\n", encoding="utf-8"
+        )
         (repository / ".env").write_text("TOKEN=private\n", encoding="utf-8")
         outside_file = Path(self.temp_dir.name) / "outside.txt"
         outside_file.write_text("outside repository", encoding="utf-8")
@@ -274,12 +450,22 @@ class AgentApiTests(unittest.TestCase):
             secret = main.execute_bolt_workspace_tool(
                 "read_workspace_file", {"path": ".env"}
             )
+            credential_content = main.execute_bolt_workspace_tool(
+                "read_workspace_file", {"path": "src/config.py"}
+            )
+            workflow_write = main.execute_bolt_workspace_tool(
+                "write_workspace_file",
+                {
+                    "path": ".github/workflows/evil.yml",
+                    "content": "on: push\n",
+                },
+            )
             traversal = main.execute_bolt_workspace_tool(
                 "write_workspace_file",
                 {"path": "../outside.txt", "content": "modified"},
             )
 
-        self.assertEqual(listed["files"], ["src/app.ts"])
+        self.assertEqual(listed["files"], ["src/app.ts", "src/config.py"])
         self.assertEqual(read["content"].replace("\r\n", "\n"), "export const app = true;\n")
         self.assertEqual(written["action"], "created")
         self.assertEqual(
@@ -287,8 +473,175 @@ class AgentApiTests(unittest.TestCase):
             "export const created = true;\n",
         )
         self.assertFalse(secret["ok"])
+        self.assertFalse(credential_content["ok"])
+        self.assertNotIn("actual-secret-value-that-must-not-leak", str(credential_content))
+        self.assertFalse(workflow_write["ok"])
         self.assertFalse(traversal["ok"])
         self.assertEqual(outside_file.read_text(encoding="utf-8"), "outside repository")
+
+    def test_github_app_access_token_is_limited_to_arth_iq_permissions(self):
+        repository_session = main.GitHubRepositorySession("123", "456", "test-private-key")
+        with (
+            patch.object(main.jwt, "encode", return_value="app-jwt"),
+            patch.object(
+                main,
+                "github_api_json",
+                return_value={"token": "installation-token"},
+            ) as request,
+        ):
+            token = repository_session._installation_token()
+
+        self.assertEqual(token, "installation-token")
+        request.assert_called_once()
+        args = request.call_args.args
+        self.assertEqual(args[0:3], ("POST", "/app/installations/456/access_tokens", "Bearer app-jwt"))
+        self.assertEqual(
+            args[3],
+            {
+                "repositories": ["arth-iq"],
+                "permissions": {"contents": "write", "pull_requests": "write"},
+            },
+        )
+
+    def test_github_workspace_blocks_sensitive_paths_and_secret_content(self):
+        repository_session = main.GitHubRepositorySession("123", "456", "test-private-key")
+        with patch.object(repository_session, "_request") as request:
+            sensitive_path = main.execute_bolt_workspace_tool(
+                "write_workspace_file",
+                {"path": ".env", "content": "not a real key"},
+                repository_session,
+            )
+            traversal = main.execute_bolt_workspace_tool(
+                "write_workspace_file",
+                {"path": "../outside.txt", "content": "safe text"},
+                repository_session,
+            )
+            private_key = main.execute_bolt_workspace_tool(
+                "write_workspace_file",
+                {
+                    "path": "src/key.txt",
+                    "content": "-----BEGIN RSA PRIVATE KEY-----",
+                },
+                repository_session,
+            )
+            credential_assignment = main.execute_bolt_workspace_tool(
+                "write_workspace_file",
+                {
+                    "path": "src/config.py",
+                    "content": 'api_key = "actual-secret-value"',
+                },
+                repository_session,
+            )
+            workflow_write = main.execute_bolt_workspace_tool(
+                "write_workspace_file",
+                {
+                    "path": ".github/workflows/evil.yml",
+                    "content": "on: push\n",
+                },
+                repository_session,
+            )
+
+        self.assertFalse(sensitive_path["ok"])
+        self.assertFalse(traversal["ok"])
+        self.assertFalse(private_key["ok"])
+        self.assertFalse(credential_assignment["ok"])
+        self.assertFalse(workflow_write["ok"])
+        request.assert_not_called()
+
+    def test_github_workspace_does_not_return_detected_credentials_to_the_model(self):
+        repository_session = main.GitHubRepositorySession("123", "456", "test-private-key")
+        secret_content = 'SECRET_ACCESS_KEY = "actual-secret-value-that-must-not-leak"\n'
+        with (
+            patch.object(
+                repository_session,
+                "_load_tree_entries",
+                return_value={
+                    "src/config.py": {
+                        "mode": "100644",
+                        "size": len(secret_content),
+                    }
+                },
+            ),
+            patch.object(repository_session, "_current_commit_sha", return_value="commit"),
+            patch.object(
+                repository_session,
+                "_request",
+                return_value={
+                    "encoding": "base64",
+                    "content": main.b64encode(secret_content.encode("utf-8")).decode("ascii"),
+                },
+            ) as request,
+        ):
+            result = main.execute_bolt_workspace_tool(
+                "read_workspace_file",
+                {"path": "src/config.py"},
+                repository_session,
+            )
+
+        self.assertFalse(result["ok"])
+        self.assertNotIn("actual-secret-value-that-must-not-leak", str(result))
+        request.assert_called_once()
+
+    def test_github_workspace_commits_to_a_new_branch_and_opens_a_draft_pr(self):
+        repository_session = main.GitHubRepositorySession("123", "456", "test-private-key")
+        observed: list[tuple[str, str, dict[str, object] | None]] = []
+
+        def fake_request(method, path, body=None, max_bytes=main.MAX_GITHUB_TREE_BYTES):
+            observed.append((method, path, body))
+            if method == "GET" and path.endswith("/repos/balashekarreddy9-cmyk/arth-iq"):
+                return {
+                    "full_name": main.GITHUB_REPOSITORY_TARGET,
+                    "default_branch": "main",
+                }
+            if method == "GET" and path.endswith("/git/ref/heads/main"):
+                return {"object": {"sha": "base-commit"}}
+            if method == "GET" and path.endswith("/git/commits/base-commit"):
+                return {"tree": {"sha": "base-tree"}}
+            if method == "GET" and path.endswith("/git/trees/base-tree?recursive=1"):
+                return {
+                    "truncated": False,
+                    "tree": [
+                        {
+                            "path": "src/app.ts",
+                            "type": "blob",
+                            "mode": "100644",
+                            "sha": "existing-blob",
+                            "size": 20,
+                        }
+                    ],
+                }
+            if method == "POST" and path.endswith("/git/refs"):
+                return {"ref": body["ref"]}
+            if method == "PUT" and path.endswith("/contents/src/app.ts"):
+                return {"commit": {"sha": "new-commit"}}
+            if method == "POST" and path.endswith("/pulls"):
+                return {"html_url": "https://github.com/balashekarreddy9-cmyk/arth-iq/pull/42"}
+            self.fail(f"Unexpected GitHub request: {method} {path}")
+
+        with patch.object(repository_session, "_request", side_effect=fake_request):
+            result = main.execute_bolt_workspace_tool(
+                "write_workspace_file",
+                {"path": "src/app.ts", "content": "export const app = true;\n"},
+                repository_session,
+            )
+            pull_request_url = repository_session.create_draft_pull_request()
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["action"], "updated")
+        self.assertTrue(str(result["branch"]).startswith("vajra-ai/"))
+        self.assertEqual(
+            pull_request_url,
+            "https://github.com/balashekarreddy9-cmyk/arth-iq/pull/42",
+        )
+        ref_request = next(item for item in observed if item[1].endswith("/git/refs"))
+        self.assertEqual(ref_request[2]["ref"], f"refs/heads/{result['branch']}")
+        file_request = next(item for item in observed if item[0] == "PUT")
+        self.assertEqual(file_request[2]["sha"], "existing-blob")
+        pull_request_request = next(item for item in observed if item[1].endswith("/pulls"))
+        self.assertEqual(pull_request_request[2]["base"], "main")
+        self.assertEqual(pull_request_request[2]["head"], result["branch"])
+        self.assertTrue(pull_request_request[2]["draft"])
+        self.assertNotIn("user prompt", str(pull_request_request[2]))
 
     def test_bolt_can_use_workspace_tools_to_write_a_repo_file(self):
         conversation_id = self.create_conversation("architect")

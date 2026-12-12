@@ -1,6 +1,13 @@
 import { CommonModule } from '@angular/common';
 import { Component, ElementRef, NgZone, OnInit, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import {
+  apiFetch,
+  apiUrl,
+  clearSessionToken,
+  hasSessionToken,
+  usesRemoteApi,
+} from './api';
 import { ConversationHistoryComponent } from './conversation-history';
 import { OrgChartComponent } from './org-chart';
 import { ProjectDocumentsComponent } from './project-documents';
@@ -163,19 +170,40 @@ export class App implements OnInit {
   }
 
   async ngOnInit(): Promise<void> {
-    await Promise.all([this.checkBackend(), this.restoreConversation()]);
+    if (!usesRemoteApi()) {
+      await Promise.all([this.checkBackend(), this.restoreConversation()]);
+      return;
+    }
+    if (await this.checkBackend()) {
+      await this.restoreConversation();
+    } else {
+      this.isRestoringConversation = false;
+    }
   }
 
-  async checkBackend(): Promise<void> {
+  async checkBackend(): Promise<boolean> {
     try {
-      const response = await fetch('/api/health');
+      const response = await apiFetch('/api/health');
       if (!response.ok) {
         throw new Error('Backend health check failed.');
       }
       const health = (await response.json()) as {
         configured: boolean;
+        auth_required?: boolean;
         workspace?: WorkspaceStatus;
       };
+      if (health.auth_required) {
+        if (!hasSessionToken()) {
+          window.location.assign(apiUrl('/auth/login'));
+          return false;
+        }
+        const sessionResponse = await apiFetch('/api/auth/me');
+        if (!sessionResponse.ok) {
+          clearSessionToken();
+          window.location.assign(apiUrl('/auth/login'));
+          return false;
+        }
+      }
       this.zone.run(() => {
         this.apiStatus = health.configured ? 'ready' : 'missing-key';
         this.workspaceStatus = health.workspace ?? {
@@ -184,11 +212,13 @@ export class App implements OnInit {
           error: null,
         };
       });
+      return true;
     } catch {
       this.zone.run(() => {
         this.apiStatus = 'offline';
         this.workspaceStatus = { connected: false, name: null, error: null };
       });
+      return true;
     }
   }
 
@@ -274,7 +304,7 @@ export class App implements OnInit {
 
     try {
       const conversationId = await this.getOrCreateConversation(agent.id);
-      const response = await fetch('/api/chat', {
+      const response = await apiFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -365,8 +395,9 @@ export class App implements OnInit {
       stopped: boolean;
       finished: boolean;
       workspace_changes: { action: string; path: string }[];
+      pull_request_url: string | null;
     }> => {
-      const response = await fetch('/api/chat/stop', {
+      const response = await apiFetch('/api/chat/stop', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ request_id: requestId }),
@@ -378,6 +409,7 @@ export class App implements OnInit {
         stopped: boolean;
         finished: boolean;
         workspace_changes: { action: string; path: string }[];
+        pull_request_url: string | null;
       };
     };
     controller.abort();
@@ -386,6 +418,7 @@ export class App implements OnInit {
       let result = await requestStopStatus();
       const stopWasAccepted = result.stopped;
       let workspaceChanges = result.workspace_changes;
+      let pullRequestUrl = result.pull_request_url;
       while (result.stopped && !result.finished) {
         this.zone.run(() => {
           this.stopNotice = 'Stop requested; waiting for the current model operation to finish.';
@@ -394,6 +427,7 @@ export class App implements OnInit {
         if (result.workspace_changes.length) {
           workspaceChanges = result.workspace_changes;
         }
+        pullRequestUrl = result.pull_request_url ?? pullRequestUrl;
       }
       this.zone.run(() => {
         this.stopNotice = stopWasAccepted
@@ -402,6 +436,9 @@ export class App implements OnInit {
         if (workspaceChanges.length) {
           const paths = workspaceChanges.map((change) => change.path).join(', ');
           this.stopNotice += ` Bolt had already changed: ${paths}.`;
+        }
+        if (pullRequestUrl) {
+          this.stopNotice += ` Draft pull request: ${pullRequestUrl}`;
         }
       });
     } catch {
@@ -469,7 +506,7 @@ export class App implements OnInit {
     this.draftActionId = documentDraft.id;
     this.draftAction = action;
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `/api/project-document-drafts/${encodeURIComponent(documentDraft.id)}/${action}`,
         { method: 'POST' },
       );
@@ -505,7 +542,9 @@ export class App implements OnInit {
         return;
       }
 
-      const response = await fetch(`/api/conversations/${encodeURIComponent(conversationId)}/messages`);
+      const response = await apiFetch(
+        `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
+      );
       if (!response.ok) {
         throw new Error(await this.readError(response));
       }
@@ -546,7 +585,7 @@ export class App implements OnInit {
       return existingId;
     }
 
-    const response = await fetch('/api/conversations', {
+    const response = await apiFetch('/api/conversations', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ agent_id: agentId }),

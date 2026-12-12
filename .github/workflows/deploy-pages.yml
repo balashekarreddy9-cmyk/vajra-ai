@@ -1,0 +1,65 @@
+name: Deploy Angular app to GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Configure public API URL
+        env:
+          VAJRA_API_BASE_URL: ${{ vars.VAJRA_API_BASE_URL }}
+        run: |
+          node --input-type=module -e '
+            import { writeFileSync } from "node:fs";
+            const value = process.env.VAJRA_API_BASE_URL;
+            if (!value) throw new Error("Set the VAJRA_API_BASE_URL repository variable.");
+            const url = new URL(value);
+            if (url.protocol !== "https:" || url.pathname !== "/" || url.search || url.hash || url.username || url.password) {
+              throw new Error("VAJRA_API_BASE_URL must be an HTTPS origin without a path or credentials.");
+            }
+            writeFileSync("src/app/api-config.ts", `export const API_BASE_URL = ${JSON.stringify(url.origin)};\n`);
+          '
+
+      - name: Build Angular app
+        run: npm run build -- --base-href /vajra-ai/
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/vajra-ai/browser
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

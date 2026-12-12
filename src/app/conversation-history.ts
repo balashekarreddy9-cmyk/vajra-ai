@@ -1,5 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { Component, EventEmitter, Output } from '@angular/core';
+import { apiFetch } from './api';
 
 interface ConversationSummary {
   id: string;
@@ -28,7 +29,7 @@ export class ConversationHistoryComponent {
     this.isLoading = true;
     this.errorMessage = '';
     try {
-      const response = await fetch('/api/conversations');
+      const response = await apiFetch('/api/conversations');
       if (!response.ok) {
         throw new Error(await this.readError(response));
       }
