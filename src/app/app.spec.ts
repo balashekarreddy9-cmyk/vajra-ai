@@ -26,7 +26,7 @@ describe('App', () => {
     expect(compiled.querySelector('.agent-role')?.textContent).toBe('TPM');
   });
 
-  it('should show Stop while generating and keep voice input as a disabled placeholder', () => {
+  it('should disable voice input while generating', () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;
     app.isSending = true;
@@ -38,7 +38,69 @@ describe('App', () => {
     expect(stopButton?.getAttribute('aria-label')).toBe('Stop generation');
     expect(stopButton?.querySelector('.stop-square')).toBeTruthy();
     expect(micButton?.disabled).toBe(true);
-    expect(micButton?.getAttribute('aria-label')).toBe('Voice input coming soon');
+  });
+
+  it('should append recognized speech to the message draft', () => {
+    class FakeSpeechRecognition {
+      static instances: FakeSpeechRecognition[] = [];
+      lang = '';
+      interimResults = true;
+      continuous = true;
+      onresult:
+        | ((event: {
+            results: ArrayLike<{
+              isFinal: boolean;
+              length: number;
+              0: { transcript: string };
+            }>;
+          }) => void)
+        | null = null;
+      onerror: ((event: { error: string }) => void) | null = null;
+      onend: (() => void) | null = null;
+
+      constructor() {
+        FakeSpeechRecognition.instances.push(this);
+      }
+
+      start(): void {}
+      stop(): void {}
+      abort(): void {}
+    }
+
+    const descriptor = Object.getOwnPropertyDescriptor(window, 'SpeechRecognition');
+    Object.defineProperty(window, 'SpeechRecognition', {
+      configurable: true,
+      value: FakeSpeechRecognition,
+    });
+
+    try {
+      const fixture = TestBed.createComponent(App);
+      const app = fixture.componentInstance;
+      app.draft = 'Please';
+      fixture.detectChanges();
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      const micButton = compiled.querySelector<HTMLButtonElement>('.mic-button');
+      expect(micButton?.disabled).toBe(false);
+      micButton?.click();
+
+      const recognition = FakeSpeechRecognition.instances[0];
+      expect(recognition.lang).toBe(navigator.language || 'en-US');
+      expect(recognition.interimResults).toBe(false);
+      recognition.onresult?.({
+        results: [{ 0: { transcript: ' review this' }, length: 1, isFinal: true }],
+      });
+      fixture.detectChanges();
+
+      expect(app.draft).toBe('Please review this');
+      fixture.destroy();
+    } finally {
+      if (descriptor) {
+        Object.defineProperty(window, 'SpeechRecognition', descriptor);
+      } else {
+        delete (window as Window & { SpeechRecognition?: unknown }).SpeechRecognition;
+      }
+    }
   });
 
   it('should show Atlas document drafts for explicit review', () => {
