@@ -1,5 +1,5 @@
-<div class="app-shell">
-  <aside class="sidebar">
+<div class="app-shell" [class.sidebar-open]="isSidebarOpen">
+  <aside id="app-sidebar" class="sidebar">
     <div class="brand">
       <div class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none">
@@ -105,16 +105,37 @@
       <div class="local-label"><span>◉</span> History saved on this device</div>
     </div>
   </aside>
+  <button
+    class="sidebar-backdrop"
+    type="button"
+    tabindex="-1"
+    aria-label="Close navigation"
+    (click)="closeSidebar()"
+  ></button>
 
   <main class="main-panel">
     <header class="topbar">
-      <div class="breadcrumb">
-        <span>VAJRA AI</span><span class="crumb-divider">/</span>
-        <strong>
-          @if (activeView === 'projects') { Projects }
-          @else if (activeView === 'about') { About }
-          @else { Command deck }
-        </strong>
+      <div class="topbar-left">
+        <button
+          class="menu-toggle"
+          type="button"
+          (click)="toggleSidebar()"
+          [attr.aria-expanded]="isSidebarOpen"
+          aria-controls="app-sidebar"
+          aria-label="Toggle navigation"
+        >
+          <span aria-hidden="true"></span>
+          <span aria-hidden="true"></span>
+          <span aria-hidden="true"></span>
+        </button>
+        <div class="breadcrumb">
+          <span>VAJRA AI</span><span class="crumb-divider">/</span>
+          <strong>
+            @if (activeView === 'projects') { Projects }
+            @else if (activeView === 'about') { About }
+            @else { Command deck }
+          </strong>
+        </div>
       </div>
       <div class="topbar-right">
         <app-conversation-history (selected)="openSavedConversation($event)"></app-conversation-history>
@@ -216,7 +237,9 @@
         class="chat-area"
         [style.--agent-color]="activeAgent.accent"
         [style.--agent-rgb]="activeAgent.accentRgb"
+        role="log"
         aria-live="polite"
+        aria-relevant="additions text"
       >
         @if (isRestoringConversation) {
           <p class="conversation-loading" role="status">Restoring your conversation…</p>
@@ -242,7 +265,7 @@
               @if (message.role === 'assistant') {
                 <span class="agent-avatar small" [class]="activeAgent.avatarClass">{{ activeAgent.initials }}</span>
               } @else {
-                <span class="user-avatar message-avatar" aria-label="Reddy">R</span>
+                <span class="user-avatar message-avatar" aria-hidden="true">R</span>
               }
               <div class="message-body">
                 <div class="message-meta">

@@ -10,6 +10,8 @@
 @if (isOpen) {
   <div class="documents-backdrop" (click)="close()" (keydown.escape)="close()">
     <section
+      #dialog
+      tabindex="-1"
       class="documents-dialog"
       role="dialog"
       aria-modal="true"

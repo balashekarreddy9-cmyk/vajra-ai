@@ -1,7 +1,8 @@
 import { CommonModule } from '@angular/common';
-import { Component, ElementRef, ViewChild } from '@angular/core';
+import { Component, ElementRef, HostListener, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { apiFetch } from './api';
+import { trapDialogFocus } from './dialog-focus';
 
 type DocumentSource = 'library' | 'folder';
 
@@ -22,6 +23,7 @@ interface ProjectDocument {
 })
 export class ProjectDocumentsComponent {
   @ViewChild('folderInput') private folderInput?: ElementRef<HTMLInputElement>;
+  @ViewChild('dialog') private dialog?: ElementRef<HTMLElement>;
 
   isOpen = false;
   documents: ProjectDocument[] = [];
@@ -173,12 +175,33 @@ export class ProjectDocumentsComponent {
     }
   }
 
+  private trigger: HTMLElement | null = null;
+
+  @HostListener('document:keydown', ['$event'])
+  handleDialogKeydown(event: KeyboardEvent): void {
+    if (!this.isOpen) {
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      this.close();
+      return;
+    }
+    if (event.key === 'Tab') {
+      trapDialogFocus(event, this.dialog?.nativeElement);
+    }
+  }
+
   close(): void {
     this.isOpen = false;
+    this.trigger?.focus();
+    this.trigger = null;
   }
 
   open(): void {
+    this.trigger = document.activeElement as HTMLElement | null;
     this.isOpen = true;
+    setTimeout(() => this.dialog?.nativeElement.focus());
   }
 
   async refreshDocuments(): Promise<void> {

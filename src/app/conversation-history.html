@@ -10,6 +10,8 @@
 @if (isOpen) {
   <div class="history-backdrop" (click)="close()" (keydown.escape)="close()">
     <section
+      #dialog
+      tabindex="-1"
       class="history-dialog"
       role="dialog"
       aria-modal="true"

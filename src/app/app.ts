@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, ElementRef, NgZone, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import { Component, ElementRef, HostListener, NgZone, OnDestroy, OnInit, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
   apiFetch,
@@ -209,6 +209,7 @@ export class App implements OnInit, OnDestroy {
   };
 
   activeView: MainView = 'command-deck';
+  isSidebarOpen = false;
   activeAgentId: AgentId = 'bridge';
   messages: ChatMessage[] = [];
   draft = '';
@@ -263,6 +264,22 @@ export class App implements OnInit, OnDestroy {
 
   showView(view: MainView): void {
     this.activeView = view;
+    this.closeSidebar();
+  }
+
+  toggleSidebar(): void {
+    this.isSidebarOpen = !this.isSidebarOpen;
+  }
+
+  closeSidebar(): void {
+    this.isSidebarOpen = false;
+  }
+
+  @HostListener('document:keydown', ['$event'])
+  handleSidebarKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && this.isSidebarOpen) {
+      this.closeSidebar();
+    }
   }
 
   get voiceInputSupported(): boolean {
@@ -341,6 +358,7 @@ export class App implements OnInit, OnDestroy {
     this.activeAgentId = agentId;
     this.messages = [];
     this.errorMessage = '';
+    this.closeSidebar();
     await this.restoreConversation();
   }
 
@@ -372,13 +390,17 @@ export class App implements OnInit, OnDestroy {
     this.messages = [];
     this.errorMessage = '';
     this.draft = '';
+    this.closeSidebar();
   }
 
   focusTeam(): void {
-    document.querySelector('.agent-list button:not(.active)')?.scrollIntoView({
-      behavior: 'smooth',
-      block: 'nearest',
-      inline: 'nearest',
+    this.isSidebarOpen = true;
+    setTimeout(() => {
+      document.querySelector('.agent-list button:not(.active)')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'nearest',
+        inline: 'nearest',
+      });
     });
   }
 

@@ -212,6 +212,11 @@
 }
 
 @media (max-width: 620px) {
+  .org-chart-close {
+    width: 44px;
+    height: 44px;
+  }
+
   .org-chart-lines {
     display: none;
   }

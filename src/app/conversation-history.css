@@ -155,7 +155,13 @@
 
 @media (max-width: 620px) {
   .history-trigger {
-    padding: 5px 7px;
+    min-height: 44px;
+    padding: 5px 10px;
+  }
+
+  .close-button {
+    width: 44px;
+    height: 44px;
   }
 
   .history-label {

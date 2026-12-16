@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
-import { Component, EventEmitter, Output } from '@angular/core';
+import { Component, ElementRef, EventEmitter, HostListener, Output, ViewChild } from '@angular/core';
 import { apiFetch } from './api';
+import { trapDialogFocus } from './dialog-focus';
 
 interface ConversationSummary {
   id: string;
@@ -18,14 +19,33 @@ interface ConversationSummary {
 })
 export class ConversationHistoryComponent {
   @Output() readonly selected = new EventEmitter<{ id: string; agentId: string }>();
+  @ViewChild('dialog') private dialog?: ElementRef<HTMLElement>;
 
   isOpen = false;
   isLoading = false;
   conversations: ConversationSummary[] = [];
   errorMessage = '';
+  private trigger: HTMLElement | null = null;
+
+  @HostListener('document:keydown', ['$event'])
+  handleDialogKeydown(event: KeyboardEvent): void {
+    if (!this.isOpen) {
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      this.close();
+      return;
+    }
+    if (event.key === 'Tab') {
+      trapDialogFocus(event, this.dialog?.nativeElement);
+    }
+  }
 
   async open(): Promise<void> {
+    this.trigger = document.activeElement as HTMLElement | null;
     this.isOpen = true;
+    setTimeout(() => this.dialog?.nativeElement.focus());
     this.isLoading = true;
     this.errorMessage = '';
     try {
@@ -43,6 +63,8 @@ export class ConversationHistoryComponent {
 
   close(): void {
     this.isOpen = false;
+    this.trigger?.focus();
+    this.trigger = null;
   }
 
   select(conversation: ConversationSummary): void {

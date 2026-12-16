@@ -979,80 +979,95 @@ h1 span {
   30% { opacity: 1; transform: translateY(-2px); }
 }
 
+.topbar-left {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.menu-toggle {
+  display: none;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--vajra-text);
+  cursor: pointer;
+}
+
+.menu-toggle span {
+  width: 18px;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.sidebar-backdrop {
+  display: none;
+}
+
 @media (max-width: 760px) {
   .app-shell {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .sidebar {
-    width: 100%;
+    position: fixed;
+    z-index: 40;
+    inset: 0 auto 0 0;
+    width: min(86vw, 320px);
     min-width: 0;
     min-height: 0;
-    padding: 12px 14px;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
+    height: 100dvh;
+    padding: calc(16px + env(safe-area-inset-top)) 14px
+      calc(16px + env(safe-area-inset-bottom));
+    border-right: 1px solid var(--line);
+    border-bottom: 0;
+    overflow-y: auto;
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition: transform .22s ease, visibility .22s ease;
   }
 
-  .brand {
-    width: 100%;
-    margin-bottom: 12px;
+  .app-shell.sidebar-open .sidebar {
+    transform: translateX(0);
+    visibility: visible;
   }
 
-  .new-chat,
-  .sidebar-note,
-  .sidebar-bottom,
-  .section-label {
-    display: none;
+  .sidebar-backdrop {
+    position: fixed;
+    z-index: 39;
+    inset: 0;
+    display: block;
+    padding: 0;
+    border: 0;
+    background: rgba(5, 9, 15, .72);
+    cursor: pointer;
   }
 
-  .workspace-nav {
+  .menu-toggle {
     display: flex;
-    gap: 7px;
-    margin-bottom: 10px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .workspace-nav::-webkit-scrollbar {
-    display: none;
   }
 
   .workspace-nav button {
-    flex: 0 0 auto;
-    min-height: 36px;
-  }
-
-  .agent-list {
-    width: 100%;
-    min-width: 0;
-    max-width: 100%;
-    display: flex;
-    gap: 7px;
-    overflow-x: auto;
-    padding-bottom: 2px;
-    scrollbar-width: none;
-  }
-
-  .agent-list::-webkit-scrollbar {
-    display: none;
+    min-height: 44px;
   }
 
   .agent-option {
-    flex: 0 0 170px;
-    min-width: 0;
-    min-height: 48px;
-    padding: 6px;
-  }
-
-  .agent-option .agent-role {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    min-height: 52px;
   }
 
   .topbar {
-    min-height: 49px;
-    padding: 0 16px;
+    min-height: calc(49px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) 16px 0;
   }
 
   .topbar-right {
@@ -1062,7 +1077,7 @@ h1 span {
   .conversation,
   .info-panel {
     width: min(100% - 30px, 600px);
-    padding: 22px 0 12px;
+    padding: 22px 0 calc(12px + env(safe-area-inset-bottom));
   }
 
   .project-card {
@@ -1080,6 +1095,7 @@ h1 span {
 
   h1 {
     margin: 14px 0 8px;
+    font-size: 35px;
   }
 
   .active-agent-card {
@@ -1103,8 +1119,20 @@ h1 span {
     font-size: 14px;
   }
 
-  h1 {
-    font-size: 35px;
+  /* 16px keeps iOS Safari from zooming the page when the composer is focused. */
+  .composer textarea {
+    font-size: 16px;
+  }
+
+  .send-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .switch-agent {
+    min-height: 44px;
+    padding: 10px 12px;
+    font-size: 12px;
   }
 }
 
@@ -1115,6 +1143,10 @@ h1 span {
   }
 
   .local-pill {
+    display: none;
+  }
+
+  .human-seat-details {
     display: none;
   }
 
@@ -1138,7 +1170,7 @@ h1 span {
 
   @media (max-width: 360px) {
     .topbar {
-      padding: 0 12px;
+      padding: env(safe-area-inset-top) 12px 0;
     }
 
     .topbar-right {

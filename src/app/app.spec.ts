@@ -168,6 +168,32 @@ describe('App', () => {
     expect(compiled.textContent).toContain('Trace');
   });
 
+  it('should toggle the mobile navigation drawer and close it after picking a view', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+    const toggle = compiled.querySelector<HTMLButtonElement>('.menu-toggle');
+    expect(toggle).toBeTruthy();
+    expect(app.isSidebarOpen).toBe(false);
+
+    toggle?.click();
+    fixture.detectChanges();
+    expect(app.isSidebarOpen).toBe(true);
+    expect(compiled.querySelector('.app-shell')?.classList.contains('sidebar-open')).toBe(true);
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+
+    app.showView('projects');
+    fixture.detectChanges();
+    expect(app.isSidebarOpen).toBe(false);
+    expect(compiled.querySelector('.app-shell')?.classList.contains('sidebar-open')).toBe(false);
+
+    app.toggleSidebar();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    fixture.detectChanges();
+    expect(app.isSidebarOpen).toBe(false);
+  });
+
   it('should show the connected repository when Bolt is active', () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;
