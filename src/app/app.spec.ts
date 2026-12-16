@@ -136,6 +136,38 @@ describe('App', () => {
     expect(compiled.textContent).toContain('Dismiss');
   });
 
+  it('should show the ArthIQ project link in the projects view', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+    app.showView('projects');
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    const link = compiled.querySelector<HTMLAnchorElement>('.project-link');
+    expect(compiled.querySelector('.project-card')?.textContent).toContain('ArthIQ');
+    expect(link?.href).toBe('https://balashekarreddy9-cmyk.github.io/arth-iq/');
+    expect(link?.target).toBe('_blank');
+    expect(compiled.querySelector('.conversation')).toBeNull();
+  });
+
+  it('should show the founder and team in the about view', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    fixture.detectChanges();
+    app.showView('about');
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('.founder-card')?.textContent).toContain('Reddy');
+    expect(compiled.querySelector('.founder-card')?.textContent).toContain('Founder & CEO');
+    expect(compiled.querySelectorAll('.team-card').length).toBe(4);
+    expect(compiled.textContent).toContain('Atlas');
+    expect(compiled.textContent).toContain('Aura');
+    expect(compiled.textContent).toContain('Bolt');
+    expect(compiled.textContent).toContain('Trace');
+  });
+
   it('should show the connected repository when Bolt is active', () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;

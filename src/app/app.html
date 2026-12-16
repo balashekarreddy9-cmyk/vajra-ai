@@ -24,6 +24,33 @@
       <span class="shortcut">⌘ K</span>
     </button>
 
+    <nav class="workspace-nav" aria-label="Workspace sections">
+      <button
+        type="button"
+        [class.active]="activeView === 'command-deck'"
+        [attr.aria-current]="activeView === 'command-deck' ? 'page' : null"
+        (click)="showView('command-deck')"
+      >
+        <span>Command deck</span>
+      </button>
+      <button
+        type="button"
+        [class.active]="activeView === 'projects'"
+        [attr.aria-current]="activeView === 'projects' ? 'page' : null"
+        (click)="showView('projects')"
+      >
+        <span>Projects</span>
+      </button>
+      <button
+        type="button"
+        [class.active]="activeView === 'about'"
+        [attr.aria-current]="activeView === 'about' ? 'page' : null"
+        (click)="showView('about')"
+      >
+        <span>About</span>
+      </button>
+    </nav>
+
     <div class="section-label">THE LINEUP</div>
     <nav class="agent-list" aria-label="Choose an agent">
       @for (agent of agents; track agent.id) {
@@ -61,12 +88,7 @@
     <div class="sidebar-bottom">
       <div class="connection-state">
         <span class="connection-dot" [class]="apiStatus"></span>
-        <span>
-          @if (apiStatus === 'checking') { Connecting to your workspace… }
-          @else if (apiStatus === 'ready') { Gemini connected }
-          @else if (apiStatus === 'missing-key') { API key needed }
-          @else { Backend not running }
-        </span>
+        <span>{{ providerStatusLabel }}</span>
       </div>
       @if (activeAgentId === 'architect') {
         <div class="workspace-connection" [class.connected]="workspaceStatus.connected">
@@ -86,7 +108,14 @@
 
   <main class="main-panel">
     <header class="topbar">
-      <div class="breadcrumb"><span>VAJRA AI</span><span class="crumb-divider">/</span><strong>Command deck</strong></div>
+      <div class="breadcrumb">
+        <span>VAJRA AI</span><span class="crumb-divider">/</span>
+        <strong>
+          @if (activeView === 'projects') { Projects }
+          @else if (activeView === 'about') { About }
+          @else { Command deck }
+        </strong>
+      </div>
       <div class="topbar-right">
         <app-conversation-history (selected)="openSavedConversation($event)"></app-conversation-history>
         <app-project-documents></app-project-documents>
@@ -101,6 +130,64 @@
       </div>
     </header>
 
+    @if (activeView === 'projects') {
+      <section class="info-panel" aria-labelledby="projects-title">
+        <div class="eyebrow"><span class="eyebrow-line"></span> PROJECTS</div>
+        <h1 id="projects-title">Built with <span>Vajra AI</span></h1>
+        <p class="intro">Products designed, built, and verified by the Vajra AI team.</p>
+
+        <div class="project-list">
+          @for (project of projects; track project.url) {
+            <article class="project-card">
+              <div class="project-card-main">
+                <h2>{{ project.name }}</h2>
+                <p>{{ project.description }}</p>
+              </div>
+              <a
+                class="project-link"
+                [href]="project.url"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {{ project.linkLabel }} <span aria-hidden="true">↗</span>
+              </a>
+            </article>
+          }
+        </div>
+      </section>
+    } @else if (activeView === 'about') {
+      <section class="info-panel" aria-labelledby="about-title">
+        <div class="eyebrow"><span class="eyebrow-line"></span> ABOUT</div>
+        <h1 id="about-title">The people behind <span>Vajra AI</span></h1>
+        <p class="intro">High-voltage AI product engineering — one founder, four specialists, one mission.</p>
+
+        <article class="founder-card">
+          <span class="user-avatar founder-avatar" aria-hidden="true">{{ founder.initials }}</span>
+          <div>
+            <h2>{{ founder.name }}</h2>
+            <p class="founder-role">{{ founder.role }}</p>
+            <p>{{ founder.bio }}</p>
+          </div>
+        </article>
+
+        <h2 class="team-heading">The team</h2>
+        <div class="team-list">
+          @for (agent of agents; track agent.id) {
+            <article
+              class="team-card"
+              [style.--agent-color]="agent.accent"
+              [style.--agent-rgb]="agent.accentRgb"
+            >
+              <span class="agent-avatar" [class]="agent.avatarClass">{{ agent.initials }}</span>
+              <div>
+                <strong>{{ agent.name }}</strong>
+                <span>{{ agent.role }}</span>
+              </div>
+            </article>
+          }
+        </div>
+      </section>
+    } @else {
     <section class="conversation">
       <div class="conversation-heading">
         @if (messages.length === 0 && !isRestoringConversation) {
@@ -320,6 +407,7 @@
         it is sent to Google Gemini when you send the message. Don’t share secrets.
       </p>
     </section>
+    }
   </main>
 
 </div>

@@ -33,6 +33,11 @@ from google.genai.errors import APIError
 from google.genai import types
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+try:
+    from openai import OpenAI
+except ImportError:  # pragma: no cover - OpenCode Zen fallback requires the openai package
+    OpenAI = None  # type: ignore[assignment]
+
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 DATABASE_PATH = Path(
@@ -51,6 +56,9 @@ MAX_WORKSPACE_TOOL_ROUNDS = 6
 GITHUB_API_URL = "https://api.github.com"
 GITHUB_REPOSITORY_TARGET = "balashekarreddy9-cmyk/arth-iq"
 GITHUB_API_VERSION = "2026-03-10"
+OPENCODE_ZEN_BASE_URL = "https://opencode.ai/zen/v1"
+DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest"
+DEFAULT_OPENCODE_ZEN_MODEL = "deepseek-v4.1-flash"
 MAX_GITHUB_TREE_BYTES = 5_000_000
 SECRET_CONTENT_PATTERNS = (
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----"),
@@ -740,7 +748,8 @@ def health(request: Request, response: Response) -> dict[str, object]:
         return {
             "ok": True,
             "auth_required": True,
-            "configured": authenticated and bool(os.getenv("GEMINI_API_KEY")),
+            "configured": authenticated and any_provider_configured(),
+            "providers": provider_status(),
             "workspace": {
                 "connected": github_error is None,
                 "name": "arth-iq" if github_error is None else None,
@@ -760,7 +769,8 @@ def health(request: Request, response: Response) -> dict[str, object]:
     return {
         "ok": True,
         "auth_required": False,
-        "configured": bool(os.getenv("GEMINI_API_KEY")),
+        "configured": any_provider_configured(),
+        "providers": provider_status(),
         "workspace": workspace,
     }
 
@@ -1913,10 +1923,10 @@ def format_project_context(
 
 
 def prepare_project_document_draft(
-    function_call: types.FunctionCall,
+    arguments: dict[str, object] | None,
 ) -> tuple[dict[str, object] | None, dict[str, str]]:
     try:
-        proposal = ProjectDocumentDraftProposal.model_validate(function_call.args or {})
+        proposal = ProjectDocumentDraftProposal.model_validate(arguments or {})
     except ValidationError as error:
         logger.warning("Atlas proposed an invalid project document draft: %s", error)
         return None, {
@@ -1969,6 +1979,92 @@ def prepare_project_document_draft(
     }
 
 
+def gemini_model() -> str:
+    return os.getenv("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL
+
+
+def opencode_zen_model() -> str:
+    return os.getenv("OPENCODE_ZEN_MODEL") or DEFAULT_OPENCODE_ZEN_MODEL
+
+
+def provider_status() -> dict[str, object]:
+    return {
+        "gemini": {
+            "configured": bool(os.getenv("GEMINI_API_KEY")),
+            "model": gemini_model(),
+        },
+        "opencode": {
+            "configured": bool(os.getenv("OPENCODE_ZEN_API_KEY")),
+            "model": opencode_zen_model(),
+        },
+    }
+
+
+def any_provider_configured() -> bool:
+    return bool(os.getenv("GEMINI_API_KEY") or os.getenv("OPENCODE_ZEN_API_KEY"))
+
+
+def _gemini_schema_to_json(schema: types.Schema) -> dict[str, object]:
+    result: dict[str, object] = {}
+    if schema.type is not None:
+        result["type"] = schema.type.value.lower()
+    if schema.description:
+        result["description"] = schema.description
+    if schema.properties:
+        result["properties"] = {
+            name: _gemini_schema_to_json(prop) for name, prop in schema.properties.items()
+        }
+    if schema.required:
+        result["required"] = list(schema.required)
+    return result
+
+
+def _openai_tool(
+    name: str, description: str, parameters: types.Schema
+) -> dict[str, object]:
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": _gemini_schema_to_json(parameters),
+        },
+    }
+
+
+def _openai_tools_for(tool: types.Tool) -> list[dict[str, object]]:
+    return [
+        _openai_tool(
+            declaration.name or "",
+            declaration.description or "",
+            declaration.parameters or types.Schema(type=types.Type.OBJECT),
+        )
+        for declaration in tool.function_declarations or []
+    ]
+
+
+def opencode_zen_error_message(error: Exception) -> str:
+    status = getattr(error, "status_code", None) or getattr(error, "code", None)
+    if status == 429:
+        return (
+            "OpenCode Zen's rate limit or quota was reached (429). Wait a little, then check your "
+            "OpenCode Zen console usage and limits."
+        )
+    if status == 400:
+        return (
+            "OpenCode Zen rejected the request format (400). Try again; if it keeps happening, "
+            "start a new conversation or check the OpenCode Zen model and tool configuration."
+        )
+    if status in {401, 403}:
+        return (
+            "OpenCode Zen rejected the API key or project permissions (401/403). Verify the key "
+            "in server/.env, then restart the API."
+        )
+    if isinstance(status, int) and status >= 500:
+        return f"OpenCode Zen returned a server error ({status}). Please try again later."
+    return "OpenCode Zen could not complete the response. Check your network connection and try again."
+
+
 def gemini_error_message(error: Exception) -> str:
     if isinstance(error, APIError):
         if error.code == 503:
@@ -1995,14 +2091,30 @@ def gemini_error_message(error: Exception) -> str:
     return "Gemini could not complete the response. Check your network connection and try again."
 
 
+class _ProviderUnavailable(Exception):
+    """Raised before any output when the primary provider cannot answer."""
+
+
+def _is_fallback_eligible(error: Exception) -> bool:
+    if isinstance(error, _ProviderUnavailable):
+        return True
+    if isinstance(error, APIError):
+        return error.code in {429, 500, 502, 503, 504}
+    status = getattr(error, "status_code", None) or getattr(error, "code", None)
+    if isinstance(status, int):
+        return status == 429 or status >= 500
+    return isinstance(error, (ConnectionError, TimeoutError, OSError))
+
+
 def event_stream(
     payload: ChatRequest,
     history: list[dict[str, str]],
     api_key: str,
     project_context: str,
     active_request: ActiveChatRequest,
+    opencode_zen_api_key: str | None = None,
 ):
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(api_key=api_key) if api_key else None
     contents = [
         {
             "role": "model" if message["role"] == "assistant" else "user",
@@ -2131,27 +2243,185 @@ def event_stream(
             "or safety boundaries. If they conflict, surface the conflict to the user.\n\n"
             + project_context
         )
-    try:
-        tool_call: types.FunctionCall | None = None
-        tool_call_part: types.Part | None = None
-        response = client.models.generate_content_stream(
-            model=os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest"),
-            contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                temperature=0.4,
-                tools=(
-                    [ATLAS_DOCUMENT_TOOL]
-                    if payload.agent_id == "bridge"
-                    else [BOLT_WORKSPACE_TOOL]
-                    if payload.agent_id == "architect"
-                    and (workspace_root is not None or github_workspace is not None)
-                    else None
+    nonlocal_emitted = [False]
+    executed_tool = False
+
+    def run_tool_call(
+        name: str, arguments: dict[str, object], round_number: int
+    ) -> dict[str, object]:
+        nonlocal draft, executed_tool
+        executed_tool = True
+        if payload.agent_id == "bridge":
+            prepared_draft, tool_result = prepare_project_document_draft(arguments)
+            if prepared_draft is not None:
+                draft = prepared_draft
+            return tool_result
+        if round_number > MAX_WORKSPACE_TOOL_ROUNDS:
+            return {
+                "ok": False,
+                "error": (
+                    "The workspace tool-call limit was reached. Stop editing and "
+                    "summarize the changes already made."
                 ),
-            ),
+            }
+        tool_result = execute_bolt_workspace_tool(name, arguments, github_workspace)
+        if tool_result.get("ok") and "action" in tool_result:
+            workspace_changes.append(
+                {
+                    "path": str(tool_result["path"]),
+                    "action": str(tool_result["action"]),
+                }
+            )
+        return tool_result
+
+    def validate_tool_round(
+        round_number: int, calls: list[tuple[str, dict[str, object]]]
+    ) -> None:
+        if payload.agent_id == "bridge" and (
+            round_number > 1
+            or len(calls) != 1
+            or calls[0][0] != "propose_project_document"
+        ):
+            raise ValueError("Atlas may propose only one project document at a time.")
+        if payload.agent_id not in {"bridge", "architect"}:
+            raise ValueError("This agent is not authorized to use workspace tools.")
+
+    def opencode_zen_stream():
+        if OpenAI is None:
+            raise _ProviderUnavailable("The openai package is not installed.")
+        zen_client = OpenAI(api_key=opencode_zen_api_key, base_url=OPENCODE_ZEN_BASE_URL)
+        messages: list[dict[str, object]] = [
+            {"role": "system", "content": system_instruction}
+        ]
+        for message in history:
+            messages.append(
+                {
+                    "role": "assistant" if message["role"] == "assistant" else "user",
+                    "content": message["content"],
+                }
+            )
+        tools = (
+            _openai_tools_for(ATLAS_DOCUMENT_TOOL)
+            if payload.agent_id == "bridge"
+            else _openai_tools_for(BOLT_WORKSPACE_TOOL)
+            if payload.agent_id == "architect"
+            and (workspace_root is not None or github_workspace is not None)
+            else None
         )
-        tool_round = 0
+        round_number = 0
         while True:
+            stream = zen_client.chat.completions.create(
+                model=opencode_zen_model(),
+                messages=messages,
+                temperature=0.4,
+                stream=True,
+                tools=tools,
+            )
+            pending: dict[int, dict[str, object]] = {}
+            assistant_content = ""
+            for chunk in stream:
+                if active_request.cancel_event.is_set():
+                    break
+                choices = getattr(chunk, "choices", None) or []
+                if not choices:
+                    continue
+                delta = getattr(choices[0], "delta", None)
+                if delta is None:
+                    continue
+                text = getattr(delta, "content", None)
+                if text:
+                    nonlocal_emitted[0] = True
+                    assistant_content += text
+                    answer_parts.append(text)
+                    yield f"data: {json.dumps({'type': 'delta', 'text': text})}\n\n"
+                for tool_delta in getattr(delta, "tool_calls", None) or []:
+                    index = getattr(tool_delta, "index", 0) or 0
+                    entry = pending.setdefault(
+                        index, {"id": "", "name": "", "arguments": ""}
+                    )
+                    if getattr(tool_delta, "id", None):
+                        entry["id"] = tool_delta.id
+                    function_delta = getattr(tool_delta, "function", None)
+                    if function_delta is not None:
+                        if getattr(function_delta, "name", None):
+                            entry["name"] = function_delta.name
+                        if getattr(function_delta, "arguments", None):
+                            entry["arguments"] = (
+                                str(entry["arguments"]) + function_delta.arguments
+                            )
+            if active_request.cancel_event.is_set():
+                return
+            calls: list[tuple[str, dict[str, object]]] = []
+            for index in sorted(pending):
+                entry = pending[index]
+                raw_arguments = str(entry["arguments"] or "{}")
+                try:
+                    parsed = json.loads(raw_arguments)
+                except json.JSONDecodeError:
+                    parsed = {}
+                if not isinstance(parsed, dict):
+                    parsed = {}
+                calls.append((str(entry["name"]), parsed))
+            if not calls:
+                return
+            round_number += 1
+            validate_tool_round(round_number, calls)
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": assistant_content or None,
+                    "tool_calls": [
+                        {
+                            "id": str(pending[index]["id"]) or f"call_{index}",
+                            "type": "function",
+                            "function": {
+                                "name": name,
+                                "arguments": json.dumps(arguments),
+                            },
+                        }
+                        for index, (name, arguments) in zip(sorted(pending), calls)
+                    ],
+                }
+            )
+            for index, (name, arguments) in zip(sorted(pending), calls):
+                tool_result = run_tool_call(name, arguments, round_number)
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": str(pending[index]["id"]) or f"call_{index}",
+                        "content": json.dumps(tool_result),
+                    }
+                )
+                if active_request.cancel_event.is_set():
+                    return
+            if payload.agent_id == "architect" and round_number >= MAX_WORKSPACE_TOOL_ROUNDS:
+                tools = None
+
+    try:
+        if client is None:
+            if not opencode_zen_api_key:
+                raise _ProviderUnavailable("No chat provider API key is configured.")
+            yield from opencode_zen_stream()
+            response = None
+        else:
+            response = client.models.generate_content_stream(
+                model=gemini_model(),
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_instruction,
+                    temperature=0.4,
+                    tools=(
+                        [ATLAS_DOCUMENT_TOOL]
+                        if payload.agent_id == "bridge"
+                        else [BOLT_WORKSPACE_TOOL]
+                        if payload.agent_id == "architect"
+                        and (workspace_root is not None or github_workspace is not None)
+                        else None
+                    ),
+                ),
+            )
+        tool_round = 0
+        while response is not None:
             tool_parts: list[types.Part] = []
             seen_calls: set[str] = set()
             reported_tool_calls = False
@@ -2160,6 +2430,7 @@ def event_stream(
                     break
                 text = getattr(chunk, "text", None)
                 if text:
+                    nonlocal_emitted[0] = True
                     answer_parts.append(text)
                     yield f"data: {json.dumps({'type': 'delta', 'text': text})}\n\n"
 
@@ -2201,43 +2472,24 @@ def event_stream(
                 break
 
             tool_round += 1
-            if payload.agent_id == "bridge" and (
-                tool_round > 1
-                or len(tool_parts) != 1
-                or tool_parts[0].function_call.name != "propose_project_document"
-            ):
-                raise ValueError("Atlas may propose only one project document at a time.")
-            if payload.agent_id not in {"bridge", "architect"}:
-                raise ValueError("This agent is not authorized to use workspace tools.")
+            validate_tool_round(
+                tool_round,
+                [
+                    (part.function_call.name or "", part.function_call.args or {})
+                    for part in tool_parts
+                ],
+            )
 
             function_responses = []
             for part in tool_parts:
                 if active_request.cancel_event.is_set():
                     break
                 function_call = part.function_call
-                if payload.agent_id == "bridge":
-                    draft, tool_result = prepare_project_document_draft(function_call)
-                elif tool_round > MAX_WORKSPACE_TOOL_ROUNDS:
-                    tool_result = {
-                        "ok": False,
-                        "error": (
-                            "The workspace tool-call limit was reached. Stop editing and "
-                            "summarize the changes already made."
-                        ),
-                    }
-                else:
-                    tool_result = execute_bolt_workspace_tool(
-                        function_call.name,
-                        function_call.args or {},
-                        github_workspace,
-                    )
-                    if tool_result.get("ok") and "action" in tool_result:
-                        workspace_changes.append(
-                            {
-                                "path": str(tool_result["path"]),
-                                "action": str(tool_result["action"]),
-                            }
-                        )
+                tool_result = run_tool_call(
+                    function_call.name or "",
+                    function_call.args or {},
+                    tool_round,
+                )
                 function_responses.append(
                     types.Part(
                         function_response=types.FunctionResponse(
@@ -2265,7 +2517,7 @@ def event_stream(
             if active_request.cancel_event.is_set():
                 break
             response = client.models.generate_content_stream(
-                model=os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest"),
+                model=gemini_model(),
                 contents=contents,
                 config=types.GenerateContentConfig(
                     system_instruction=system_instruction,
@@ -2334,6 +2586,97 @@ def event_stream(
             if workspace_summary:
                 yield f"data: {json.dumps({'type': 'delta', 'text': workspace_summary})}\n\n"
             return
+        can_fallback = (
+            opencode_zen_api_key
+            and not nonlocal_emitted[0]
+            and not executed_tool
+            and not workspace_changes
+            and _is_fallback_eligible(error)
+        )
+        if can_fallback:
+            logger.warning(
+                "Gemini unavailable before output for agent %s; falling back to OpenCode Zen: %s",
+                payload.agent_id,
+                error,
+            )
+            try:
+                yield from opencode_zen_stream()
+            except Exception as zen_error:
+                if active_request.cancel_event.is_set():
+                    workspace_summary = persist_stopped_response()
+                    if workspace_summary:
+                        yield f"data: {json.dumps({'type': 'delta', 'text': workspace_summary})}\n\n"
+                    return
+                logger.exception(
+                    "OpenCode Zen fallback failed for agent %s", payload.agent_id
+                )
+                yield (
+                    "data: "
+                    + json.dumps(
+                        {
+                            "type": "error",
+                            "message": (
+                                f"Gemini was unavailable ({gemini_error_message(error)}) "
+                                f"OpenCode Zen fallback also failed: "
+                                f"{opencode_zen_error_message(zen_error)}"
+                            ),
+                        }
+                    )
+                    + "\n\n"
+                )
+                return
+            if active_request.cancel_event.is_set():
+                workspace_summary = persist_stopped_response()
+                if workspace_summary:
+                    yield f"data: {json.dumps({'type': 'delta', 'text': workspace_summary})}\n\n"
+                return
+            summary = finalize_workspace()
+            if summary:
+                answer_parts.append(summary)
+                yield f"data: {json.dumps({'type': 'delta', 'text': summary})}\n\n"
+            answer = "".join(answer_parts).strip()
+            if draft and not answer:
+                answer = (
+                    f'I prepared "{draft["title"]}" as a draft for your review. '
+                    "It has not been saved to the project library."
+                )
+                answer_parts.append(answer)
+                yield f"data: {json.dumps({'type': 'delta', 'text': answer})}\n\n"
+            if answer or draft:
+                message_id = str(uuid.uuid4())
+                with database_connection() as connection:
+                    if answer:
+                        connection.execute(
+                            """
+                            INSERT INTO messages (id, conversation_id, role, content, created_at)
+                            VALUES (?, ?, 'assistant', ?, ?)
+                            """,
+                            (message_id, payload.conversation_id, answer, utc_now()),
+                        )
+                    if draft:
+                        connection.execute(
+                            """
+                            INSERT INTO project_document_drafts (
+                                id, conversation_id, message_id, document_id,
+                                expected_updated_at, title, content, status, created_at
+                            )
+                            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                            """,
+                            (
+                                draft["id"],
+                                payload.conversation_id,
+                                message_id,
+                                draft["document_id"],
+                                draft["expected_updated_at"],
+                                draft["title"],
+                                draft["content"],
+                                draft["created_at"],
+                            ),
+                        )
+                if draft:
+                    yield f"data: {json.dumps({'type': 'document_draft', 'draft': draft})}\n\n"
+            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+            return
         logger.exception("Gemini response failed for agent %s", payload.agent_id)
         workspace_summary = finalize_workspace()
         if workspace_summary:
@@ -2374,9 +2717,12 @@ def managed_event_stream(
     project_context: str,
     request_id: str,
     active_request: ActiveChatRequest,
+    opencode_zen_api_key: str | None = None,
 ):
     try:
-        yield from event_stream(payload, history, api_key, project_context, active_request)
+        yield from event_stream(
+            payload, history, api_key, project_context, active_request, opencode_zen_api_key
+        )
     finally:
         active_request.finished_event.set()
         with ACTIVE_CHAT_REQUESTS_LOCK:
@@ -2409,12 +2755,13 @@ def stop_chat(request: ChatStopRequest) -> dict[str, object]:
 
 @app.post("/api/chat")
 def chat(chat_request: ChatRequest, request: Request) -> StreamingResponse:
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key:
+    api_key = os.getenv("GEMINI_API_KEY") or ""
+    opencode_zen_api_key = os.getenv("OPENCODE_ZEN_API_KEY") or None
+    if not api_key and not opencode_zen_api_key:
         raise HTTPException(
             status_code=503,
-            detail="Gemini API key is not configured. Copy server/.env.example to "
-            "server/.env, add your key, and restart the API.",
+            detail="No chat provider API key is configured. Copy server/.env.example to "
+            "server/.env, add GEMINI_API_KEY and/or OPENCODE_ZEN_API_KEY, and restart the API.",
         )
     if is_production():
         enforce_chat_rate_limit(request.state.auth_user_id)
@@ -2474,7 +2821,13 @@ def chat(chat_request: ChatRequest, request: Request) -> StreamingResponse:
 
     return StreamingResponse(
         managed_event_stream(
-            chat_request, history, api_key, project_context, request_id, active_request
+            chat_request,
+            history,
+            api_key,
+            project_context,
+            request_id,
+            active_request,
+            opencode_zen_api_key,
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
