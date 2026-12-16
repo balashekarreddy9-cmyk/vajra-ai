@@ -110,6 +110,38 @@
   letter-spacing: .04em;
 }
 
+.workspace-nav {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.workspace-nav button {
+  min-height: 38px;
+  padding: 8px 11px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #91a2ba;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  transition: background .2s, border-color .2s, color .2s;
+}
+
+.workspace-nav button:hover {
+  background: rgba(23, 38, 60, .75);
+  color: #d7edff;
+}
+
+.workspace-nav button.active {
+  border-color: rgba(245, 158, 11, .42);
+  background: rgba(245, 158, 11, .1);
+  color: var(--vajra-brand);
+}
+
 .section-label {
   margin: 24px 8px 12px;
   color: var(--vajra-muted);
@@ -369,6 +401,136 @@
   color: #b6cbea;
   font-size: 12px;
   font-weight: 600;
+}
+
+.info-panel {
+  width: min(100% - 48px, 900px);
+  margin: 0 auto;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 32px 3px 24px;
+  scrollbar-color: rgba(151, 165, 184, .38) transparent;
+  scrollbar-width: thin;
+}
+
+.info-panel h1 {
+  margin-bottom: 12px;
+}
+
+.project-list {
+  display: grid;
+  gap: 12px;
+  margin-top: 28px;
+}
+
+.project-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 20px;
+  border: 1px solid var(--vajra-border);
+  border-radius: 10px;
+  background: var(--vajra-panel);
+}
+
+.project-card h2,
+.founder-card h2 {
+  margin: 0 0 6px;
+  color: #edf3fc;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+}
+
+.project-card p,
+.founder-card p {
+  margin: 0;
+  color: #a6b3c7;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.project-link {
+  flex: 0 0 auto;
+  padding: 9px 13px;
+  border: 1px solid rgba(245, 158, 11, .65);
+  border-radius: 8px;
+  background: var(--vajra-brand);
+  color: #0b0f19;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: background .2s, border-color .2s, box-shadow .2s;
+}
+
+.project-link:hover {
+  border-color: #fbbf24;
+  background: #fbbf24;
+  box-shadow: 0 0 16px rgba(245, 158, 11, .2);
+}
+
+.founder-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  margin-top: 28px;
+  padding: 20px;
+  border: 1px solid rgba(245, 158, 11, .32);
+  border-radius: 10px;
+  background: rgba(245, 158, 11, .06);
+}
+
+.founder-avatar {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 auto;
+  font-size: 17px;
+}
+
+.founder-role {
+  margin-bottom: 8px !important;
+  color: var(--vajra-brand) !important;
+  font-size: 12px !important;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.team-heading {
+  margin: 32px 0 12px;
+  color: #edf3fc;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.team-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.team-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid rgba(var(--agent-rgb), .28);
+  border-radius: 10px;
+  background: rgba(var(--agent-rgb), .06);
+}
+
+.team-card strong {
+  display: block;
+  color: #edf3fc;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.team-card span {
+  color: #91a2ba;
+  font-size: 12px;
 }
 
 .conversation {
@@ -843,6 +1005,23 @@ h1 span {
     display: none;
   }
 
+  .workspace-nav {
+    display: flex;
+    gap: 7px;
+    margin-bottom: 10px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .workspace-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .workspace-nav button {
+    flex: 0 0 auto;
+    min-height: 36px;
+  }
+
   .agent-list {
     width: 100%;
     min-width: 0;
@@ -880,9 +1059,19 @@ h1 span {
     gap: 9px;
   }
 
-  .conversation {
+  .conversation,
+  .info-panel {
     width: min(100% - 30px, 600px);
     padding: 22px 0 12px;
+  }
+
+  .project-card {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .team-list {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .intro {

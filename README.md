@@ -20,6 +20,7 @@ Before making the backend reachable:
    - `VAJRA_FRONTEND_URL=https://balashekarreddy9-cmyk.github.io/vajra-ai`
    - `GITHUB_CALLBACK_URL=https://<backend-host>/auth/callback`
    - `GEMINI_API_KEY` set to your existing key
+   - `OPENCODE_ZEN_API_KEY` set to your OpenCode Zen key (optional fallback when Gemini is busy), with `OPENCODE_ZEN_MODEL` set to a model enabled on your OpenCode Zen account
    - `VAJRA_DATABASE_PATH=/var/lib/vajra/agent_workbench.sqlite3`, with that directory mounted on the host's persistent disk
    - `VAJRA_GITHUB_APP_ID`, `VAJRA_GITHUB_INSTALLATION_ID`, and `VAJRA_GITHUB_PRIVATE_KEY` for the GitHub App installed only on `balashekarreddy9-cmyk/arth-iq`
    - `VAJRA_GITHUB_REPOSITORY=balashekarreddy9-cmyk/arth-iq`
@@ -30,7 +31,7 @@ Production API routes require a short-lived session issued only after GitHub OAu
 
 Production disables local-filesystem access for Bolt. In production, Bolt accesses only `balashekarreddy9-cmyk/arth-iq` through the GitHub App installation. Grant the App **Contents: read/write** and **Pull requests: read/write**, and install it only on `arth-iq`; the backend additionally requests an installation token restricted to that repository and those permissions. Bolt commits changes to a new `vajra-ai/*` branch and opens a **draft pull request**; it never merges or pushes to the default branch. The App ID, installation ID, and PEM private key belong only in the backend host's environment/secret settings. Do not put them in the Vajra repo, frontend, or Pages Actions variables, and do not use a personal access token.
 
-Files Bolt reads from `arth-iq` are sent to Google Gemini as model context. Never ask Bolt to read secrets or include credentials in a prompt. Environment and credential paths are excluded; common private-key and credential patterns are blocked on both reads and writes. CI, workflow, deployment, Docker, and infrastructure paths are excluded from listing, reads, and writes. These pattern-based checks are not a comprehensive secret scanner, so enable secret scanning and push protection on `arth-iq` where available.
+Files Bolt reads from `arth-iq` are sent to Google Gemini (or OpenCode Zen when the fallback is used) as model context. Never ask Bolt to read secrets or include credentials in a prompt. Environment and credential paths are excluded; common private-key and credential patterns are blocked on both reads and writes. CI, workflow, deployment, Docker, and infrastructure paths are excluded from listing, reads, and writes. These pattern-based checks are not a comprehensive secret scanner, so enable secret scanning and push protection on `arth-iq` where available.
 
 For repository-side protection, protect `arth-iq`'s default branch with pull-request reviews and required checks, and configure GitHub Actions so workflow changes cannot run without human review. Keep the GitHub App installed only on `arth-iq` with the minimum required permissions. Vajra cannot enforce these GitHub repository settings through its restricted App token.
 
@@ -40,7 +41,7 @@ This repository includes [Copilot-specific security instructions](./.github/copi
 
 - Node.js 22.12 or newer in the Node 22 line, or a supported newer LTS release
 - Python 3.10 or newer
-- A Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey)
+- A Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey), and/or an OpenCode Zen API key for the DeepSeek fallback
 
 ## Configure Gemini
 
@@ -52,6 +53,8 @@ notepad server\.env
 ```
 
 Set `GEMINI_API_KEY` in `server\.env`. Keep this file private; it is ignored by Git and must never be added to frontend code. The default is `gemini-flash-lite-latest` for responsive, lightweight conversations. If your account uses a different available model, set `GEMINI_MODEL` to that model's name.
+
+Optionally set `OPENCODE_ZEN_API_KEY` in `server\.env` to enable OpenCode Zen (DeepSeek) as an automatic fallback. When Gemini is busy or unavailable (503/429/network error) before any response text or tool call, the backend retries the same request on OpenCode Zen with the same agent instructions and tools, so Atlas document drafts and Bolt workspace tools keep working. If Gemini has already streamed text or run a tool, no fallback occurs. Set `OPENCODE_ZEN_MODEL` to a model enabled on your OpenCode Zen account (default `deepseek-v4.1-flash`); verify availability in the OpenCode Zen console, since model catalogs change. At least one of `GEMINI_API_KEY` or `OPENCODE_ZEN_API_KEY` must be set.
 
 To let Bolt edit a local repository, set `VAJRA_WORKSPACE_ROOT` to its absolute folder path in `server\.env`, for example:
 
@@ -101,7 +104,7 @@ Open **Org chart** in the sidebar for a compact view of the team and its roles.
 
 Use **Project documents** to create shared project notes in Vajra AI or import a folder containing Markdown (`.md`, `.markdown`) and plain-text (`.txt`) files. Folder imports are local snapshots; select the folder again to sync later edits. Documents are stored in the SQLite database, not written back to the source folder.
 
-All agents receive the shared project documents with each message. Atlas does not automatically read other agents' conversation histories, and chat messages are not used to generate summaries. Document contents and chat messages are sent to Google Gemini when you message an agent, so do not add secrets or information you do not want sent to Google.
+All agents receive the shared project documents with each message. Atlas does not automatically read other agents' conversation histories, and chat messages are not used to generate summaries. Document contents and chat messages are sent to Google Gemini (or OpenCode Zen when the fallback is used) when you message an agent, so do not add secrets or information you do not want sent to those providers.
 
 ## Checks
 

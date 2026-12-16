@@ -14,6 +14,21 @@ import { ProjectDocumentsComponent } from './project-documents';
 
 type AgentId = 'bridge' | 'aura' | 'architect' | 'qa';
 type ApiStatus = 'checking' | 'ready' | 'missing-key' | 'offline';
+type MainView = 'command-deck' | 'projects' | 'about';
+
+interface ProjectLink {
+  name: string;
+  description: string;
+  url: string;
+  linkLabel: string;
+}
+
+interface FounderProfile {
+  name: string;
+  role: string;
+  initials: string;
+  bio: string;
+}
 
 interface Agent {
   id: AgentId;
@@ -58,6 +73,16 @@ interface WorkspaceStatus {
   connected: boolean;
   name: string | null;
   error: string | null;
+}
+
+interface ProviderStatus {
+  configured: boolean;
+  model: string;
+}
+
+interface ProvidersStatus {
+  gemini: ProviderStatus;
+  opencode: ProviderStatus;
 }
 
 interface SpeechRecognitionResultLike extends ArrayLike<{ transcript: string }> {
@@ -166,6 +191,24 @@ export class App implements OnInit, OnDestroy {
     },
   ];
 
+  readonly projects: ProjectLink[] = [
+    {
+      name: 'ArthIQ',
+      description:
+        'The flagship ArthIQ product workspace, built and verified with the Vajra AI team.',
+      url: 'https://balashekarreddy9-cmyk.github.io/arth-iq/',
+      linkLabel: 'Visit ArthIQ',
+    },
+  ];
+
+  readonly founder: FounderProfile = {
+    name: 'Reddy',
+    role: 'Founder & CEO',
+    initials: 'R',
+    bio: 'Founder of Vajra AI and ArthIQ. Reddy leads the mission, sets the product direction, and brings Atlas, Aura, Bolt, and Trace together to turn ideas into shipped products.',
+  };
+
+  activeView: MainView = 'command-deck';
   activeAgentId: AgentId = 'bridge';
   messages: ChatMessage[] = [];
   draft = '';
@@ -175,6 +218,7 @@ export class App implements OnInit, OnDestroy {
   errorMessage = '';
   stopNotice = '';
   apiStatus: ApiStatus = 'checking';
+  providers: ProvidersStatus | null = null;
   workspaceStatus: WorkspaceStatus = { connected: false, name: null, error: null };
   isListening = false;
   voiceInputMessage = '';
@@ -191,6 +235,34 @@ export class App implements OnInit, OnDestroy {
 
   get activeAgent(): Agent {
     return this.agents.find((agent) => agent.id === this.activeAgentId) ?? this.agents[0];
+  }
+
+  get providerStatusLabel(): string {
+    if (this.apiStatus === 'checking') {
+      return 'Connecting to your workspace…';
+    }
+    if (this.apiStatus === 'missing-key') {
+      return 'API key needed';
+    }
+    if (this.apiStatus === 'offline') {
+      return 'Backend not running';
+    }
+    const gemini = this.providers?.gemini;
+    const opencode = this.providers?.opencode;
+    if (gemini?.configured && opencode?.configured) {
+      return `Gemini connected · OpenCode DeepSeek fallback ready`;
+    }
+    if (gemini?.configured) {
+      return 'Gemini connected';
+    }
+    if (opencode?.configured) {
+      return 'OpenCode DeepSeek connected';
+    }
+    return 'Gemini connected';
+  }
+
+  showView(view: MainView): void {
+    this.activeView = view;
   }
 
   get voiceInputSupported(): boolean {
@@ -226,6 +298,7 @@ export class App implements OnInit, OnDestroy {
       const health = (await response.json()) as {
         configured: boolean;
         auth_required?: boolean;
+        providers?: ProvidersStatus;
         workspace?: WorkspaceStatus;
       };
       if (health.auth_required) {
@@ -242,6 +315,7 @@ export class App implements OnInit, OnDestroy {
       }
       this.zone.run(() => {
         this.apiStatus = health.configured ? 'ready' : 'missing-key';
+        this.providers = health.providers ?? null;
         this.workspaceStatus = health.workspace ?? {
           connected: false,
           name: null,
@@ -252,6 +326,7 @@ export class App implements OnInit, OnDestroy {
     } catch {
       this.zone.run(() => {
         this.apiStatus = 'offline';
+        this.providers = null;
         this.workspaceStatus = { connected: false, name: null, error: null };
       });
       return true;

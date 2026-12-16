@@ -45,10 +45,30 @@ class AgentApiTests(unittest.TestCase):
         self.app_env_patcher.stop()
 
     def test_health_reports_missing_key(self):
-        with patch.dict(os.environ, {"GEMINI_API_KEY": ""}):
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "", "OPENCODE_ZEN_API_KEY": ""}):
             response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.json()["configured"])
+        self.assertFalse(response.json()["providers"]["gemini"]["configured"])
+        self.assertFalse(response.json()["providers"]["opencode"]["configured"])
+
+    def test_health_reports_opencode_zen_fallback_when_gemini_key_missing(self):
+        with patch.dict(
+            os.environ,
+            {
+                "GEMINI_API_KEY": "",
+                "OPENCODE_ZEN_API_KEY": "opencode-test-key",
+                "OPENCODE_ZEN_MODEL": "deepseek-v4.1-flash",
+            },
+        ):
+            response = self.client.get("/api/health")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["configured"])
+        self.assertFalse(response.json()["providers"]["gemini"]["configured"])
+        self.assertTrue(response.json()["providers"]["opencode"]["configured"])
+        self.assertEqual(
+            response.json()["providers"]["opencode"]["model"], "deepseek-v4.1-flash"
+        )
 
     def test_production_api_requires_an_allowed_github_session(self):
         production_config = {
@@ -216,7 +236,7 @@ class AgentApiTests(unittest.TestCase):
 
     def test_chat_returns_clear_error_without_key(self):
         conversation_id = self.create_conversation("bridge")
-        with patch.dict(os.environ, {"GEMINI_API_KEY": ""}):
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "", "OPENCODE_ZEN_API_KEY": ""}):
             response = self.client.post(
                 "/api/chat",
                 json={
@@ -798,6 +818,324 @@ class AgentApiTests(unittest.TestCase):
         self.assertIn("request format (400)", message)
         self.assertIn("start a new conversation", message)
 
+    def test_opencode_zen_fallback_answers_when_gemini_is_busy(self):
+        conversation_id = self.create_conversation("bridge")
+
+        class BusyModels:
+            def generate_content_stream(self, **kwargs):
+                raise APIError(
+                    503,
+                    {
+                        "error": {
+                            "code": 503,
+                            "message": "Temporary high demand.",
+                            "status": "UNAVAILABLE",
+                        }
+                    },
+                )
+
+        class BusyClient:
+            def __init__(self, **kwargs):
+                self.models = BusyModels()
+
+        class FakeZenCompletions:
+            def create(self, **kwargs):
+                self.last_kwargs = kwargs
+                return [
+                    SimpleNamespace(
+                        choices=[
+                            SimpleNamespace(
+                                delta=SimpleNamespace(content="OpenCode answered. ", tool_calls=None)
+                            )
+                        ]
+                    ),
+                    SimpleNamespace(
+                        choices=[
+                            SimpleNamespace(
+                                delta=SimpleNamespace(content="Fallback works.", tool_calls=None)
+                            )
+                        ]
+                    ),
+                ]
+
+        class FakeZenClient:
+            def __init__(self, **kwargs):
+                self.chat = SimpleNamespace(completions=FakeZenCompletions())
+
+        with (
+            patch.object(main.genai, "Client", BusyClient),
+            patch.object(main, "OpenAI", FakeZenClient),
+            patch.dict(
+                os.environ,
+                {"GEMINI_API_KEY": "test-key", "OPENCODE_ZEN_API_KEY": "opencode-test-key"},
+            ),
+        ):
+            response = self.client.post(
+                "/api/chat",
+                json={
+                    "conversation_id": conversation_id,
+                    "agent_id": "bridge",
+                    "message": "Help me continue.",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("OpenCode answered.", response.text)
+        self.assertIn("Fallback works.", response.text)
+        self.assertNotIn("Gemini is temporarily experiencing high demand", response.text)
+        messages = self.client.get(
+            f"/api/conversations/{conversation_id}/messages"
+        ).json()
+        self.assertEqual(messages[-1]["content"], "OpenCode answered. Fallback works.")
+
+    def test_opencode_zen_answers_directly_when_gemini_key_missing(self):
+        conversation_id = self.create_conversation("aura")
+
+        class FakeZenCompletions:
+            def create(self, **kwargs):
+                return [
+                    SimpleNamespace(
+                        choices=[
+                            SimpleNamespace(
+                                delta=SimpleNamespace(content="OpenCode direct reply.", tool_calls=None)
+                            )
+                        ]
+                    )
+                ]
+
+        class FakeZenClient:
+            def __init__(self, **kwargs):
+                self.chat = SimpleNamespace(completions=FakeZenCompletions())
+
+        with (
+            patch.object(main, "OpenAI", FakeZenClient),
+            patch.dict(
+                os.environ,
+                {"GEMINI_API_KEY": "", "OPENCODE_ZEN_API_KEY": "opencode-test-key"},
+            ),
+        ):
+            response = self.client.post(
+                "/api/chat",
+                json={
+                    "conversation_id": conversation_id,
+                    "agent_id": "aura",
+                    "message": "Suggest a palette.",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("OpenCode direct reply.", response.text)
+
+    def test_no_opencode_zen_fallback_after_gemini_emits_text(self):
+        conversation_id = self.create_conversation("bridge")
+        zen_called = []
+
+        class PartialModels:
+            def generate_content_stream(self, **kwargs):
+                def stream():
+                    yield SimpleNamespace(text="Partial Gemini text. ")
+                    raise APIError(
+                        503,
+                        {
+                            "error": {
+                                "code": 503,
+                                "message": "Temporary high demand.",
+                                "status": "UNAVAILABLE",
+                            }
+                        },
+                    )
+
+                return stream()
+
+        class PartialClient:
+            def __init__(self, **kwargs):
+                self.models = PartialModels()
+
+        class FakeZenCompletions:
+            def create(self, **kwargs):
+                zen_called.append(True)
+                return [
+                    SimpleNamespace(
+                        choices=[
+                            SimpleNamespace(
+                                delta=SimpleNamespace(content="Should not appear.", tool_calls=None)
+                            )
+                        ]
+                    )
+                ]
+
+        class FakeZenClient:
+            def __init__(self, **kwargs):
+                self.chat = SimpleNamespace(completions=FakeZenCompletions())
+
+        with (
+            patch.object(main.genai, "Client", PartialClient),
+            patch.object(main, "OpenAI", FakeZenClient),
+            patch.dict(
+                os.environ,
+                {"GEMINI_API_KEY": "test-key", "OPENCODE_ZEN_API_KEY": "opencode-test-key"},
+            ),
+        ):
+            response = self.client.post(
+                "/api/chat",
+                json={
+                    "conversation_id": conversation_id,
+                    "agent_id": "bridge",
+                    "message": "Help me continue.",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Partial Gemini text.", response.text)
+        self.assertIn("Gemini is temporarily experiencing high demand (503)", response.text)
+        self.assertNotIn("Should not appear.", response.text)
+        self.assertEqual(zen_called, [])
+
+    def test_opencode_zen_bolt_workspace_tool_round_trip(self):
+        conversation_id = self.create_conversation("architect")
+        repository = Path(self.temp_dir.name) / "arth-iq"
+        repository.mkdir()
+        (repository / ".git").mkdir()
+
+        class FakeZenCompletions:
+            def __init__(self):
+                self.calls = 0
+
+            def create(self, **kwargs):
+                self.calls += 1
+                if self.calls == 1:
+                    return [
+                        SimpleNamespace(
+                            choices=[
+                                SimpleNamespace(
+                                    delta=SimpleNamespace(
+                                        content=None,
+                                        tool_calls=[
+                                            SimpleNamespace(
+                                                index=0,
+                                                id="call_1",
+                                                function=SimpleNamespace(
+                                                    name="write_workspace_file",
+                                                    arguments='{"path": "index.html", "content": "<!doctype html><title>OpenCode</title>\\n"}',
+                                                ),
+                                            )
+                                        ],
+                                    )
+                                )
+                            ]
+                        )
+                    ]
+                return [
+                    SimpleNamespace(
+                        choices=[
+                            SimpleNamespace(
+                                delta=SimpleNamespace(
+                                    content="I created the page via OpenCode.", tool_calls=None
+                                )
+                            )
+                        ]
+                    )
+                ]
+
+        class FakeZenClient:
+            def __init__(self, **kwargs):
+                self.chat = SimpleNamespace(completions=FakeZenCompletions())
+
+        with (
+            patch.object(main, "OpenAI", FakeZenClient),
+            patch.dict(
+                os.environ,
+                {
+                    "GEMINI_API_KEY": "",
+                    "OPENCODE_ZEN_API_KEY": "opencode-test-key",
+                    main.WORKSPACE_ROOT_ENV: str(repository),
+                },
+            ),
+        ):
+            response = self.client.post(
+                "/api/chat",
+                json={
+                    "conversation_id": conversation_id,
+                    "agent_id": "architect",
+                    "message": "Create a starter page.",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            (repository / "index.html").read_text(encoding="utf-8"),
+            "<!doctype html><title>OpenCode</title>\n",
+        )
+        self.assertIn("Repository files changed by Bolt", response.text)
+        self.assertIn("I created the page via OpenCode.", response.text)
+
+    def test_opencode_zen_atlas_document_proposal_round_trip(self):
+        conversation_id = self.create_conversation("bridge")
+
+        class FakeZenCompletions:
+            def __init__(self):
+                self.calls = 0
+
+            def create(self, **kwargs):
+                self.calls += 1
+                if self.calls == 1:
+                    return [
+                        SimpleNamespace(
+                            choices=[
+                                SimpleNamespace(
+                                    delta=SimpleNamespace(
+                                        content=None,
+                                        tool_calls=[
+                                            SimpleNamespace(
+                                                index=0,
+                                                id="call_1",
+                                                function=SimpleNamespace(
+                                                    name="propose_project_document",
+                                                    arguments='{"title": "OpenCode brief", "content": "Drafted via OpenCode fallback."}',
+                                                ),
+                                            )
+                                        ],
+                                    )
+                                )
+                            ]
+                        )
+                    ]
+                return [
+                    SimpleNamespace(
+                        choices=[
+                            SimpleNamespace(
+                                delta=SimpleNamespace(
+                                    content="Draft prepared for review.", tool_calls=None
+                                )
+                            )
+                        ]
+                    )
+                ]
+
+        class FakeZenClient:
+            def __init__(self, **kwargs):
+                self.chat = SimpleNamespace(completions=FakeZenCompletions())
+
+        with (
+            patch.object(main, "OpenAI", FakeZenClient),
+            patch.dict(
+                os.environ,
+                {"GEMINI_API_KEY": "", "OPENCODE_ZEN_API_KEY": "opencode-test-key"},
+            ),
+        ):
+            response = self.client.post(
+                "/api/chat",
+                json={
+                    "conversation_id": conversation_id,
+                    "agent_id": "bridge",
+                    "message": "Capture the goals.",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('"type": "document_draft"', response.text)
+        self.assertIn("OpenCode brief", response.text)
+
     def test_streamed_503_has_actionable_message(self):
         conversation_id = self.create_conversation("bridge")
 
@@ -820,7 +1158,7 @@ class AgentApiTests(unittest.TestCase):
 
         with (
             patch.object(main.genai, "Client", FailingClient),
-            patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}),
+            patch.dict(os.environ, {"GEMINI_API_KEY": "test-key", "OPENCODE_ZEN_API_KEY": ""}),
         ):
             response = self.client.post(
                 "/api/chat",
